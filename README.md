@@ -101,7 +101,7 @@ section (collapsible, for reading afterwards) adds all four models, the iso-area
 decomposition, energy, mechanisms, validation and quality tables, robustness, assumptions, a glossary and
 download links. It is built phone-first: related figures are grouped into swipeable carousels (swipe or use the
 arrows), images are small WebP files (about 0.9 MB for all figures; full resolution loads only when you tap to
-zoom), the sweep data loads only when the explorer is reached, and a QR code at the top opens the page on a phone.
+zoom), the sweep data loads only when the explorer is reached.
 It is plain HTML/CSS/JS with no build step and no external requests. To publish: *Settings → Pages → Deploy from a branch →
 `master` / `/docs`*; the site is then at `https://<user>.github.io/KV-Roofline/`. To view locally, run
 `python3 -m http.server` inside `docs/` and open `localhost:8000` (the explorer loads a JSON file, so it needs a server).
