@@ -1,0 +1,491 @@
+use sy<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KV-Roofline: where should the next byte of silicon go for long-context decoding?</title>
+<meta name="description" content="Roofline-guided design-space exploration for KV-cache-bound long-context LLM inference. Follow-along for the talk, with an interactive explorer.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div id="bar"></div>
+<nav><div class="in">
+  <b>KV-Roofline</b><select id="jump" aria-label="Jump to a slide"><option value="">Jump to slide…</option></select>
+  <a href="#problem">The problem</a><a href="#built">What we built</a><a href="#results">Results</a><a href="#verdict">Verdict</a><a href="#more">More results</a><a href="#explore">Try it</a><a href="#qa">Q&amp;A</a><a href="#glossary">Glossary</a>
+  <a href="FINAL_PAPER.pdf">Paper</a><a href="https://github.com/HARSH070105/KV-Roofline">Code</a>
+</div></nav>
+
+<div class="wrap">
+
+<header class="hero" id="top">
+  <span class="kick">Advanced Memory Circuits and Systems · IIIT Hyderabad</span>
+  <h1>KV-Roofline</h1>
+  <p class="sub">Roofline-guided design-space exploration for KV-cache-bound long-context LLM inference</p>
+  <p class="ask">Where should the next byte of silicon go for long-context decoding?</p>
+  <p>More on-chip SRAM, more HBM stacks, or nowhere: compress the KV cache instead. We rank all three on one scale, tokens per second per mm² of added silicon with perplexity up by at most 1%, using a model checked on an H100 and an Apple M5.</p>
+  <div class="follow"><img src="img/qr.png" width="132" height="132" alt="QR code for this page" decoding="async"><div><b>Following live?</b><br>Scan to open this page on your phone and swipe along with the slides. It stays up afterwards.</div></div>
+  <div class="btns">
+    <a class="btn p" href="#explore">Try the explorer</a>
+    <a class="btn" href="FINAL_PAPER.pdf">Read the paper</a>
+    <a class="btn" href="https://github.com/HARSH070105/KV-Roofline">Code and data</a>
+  </div>
+
+  <h2 style="margin:34px 0 0;font-size:22px">The answer, by context length</h2>
+  <p class="small" style="color:var(--mute);font-size:15px;margin:2px 0 0">LLaMA-3.1-8B on one H100, every design within 1% perplexity. Sections below are numbered like the slides.</p>
+  <div class="cards">
+    <div class="card"><div class="ctx">8k tokens</div><h3>Weights dominate</h3>
+      <p>Weights are 64% of the bytes read per step.</p>
+      <div class="lab">Build</div><p><b>Two more HBM stacks, KV in 8 bits.</b></p>
+      <div class="lab">Skip</div><p>SRAM (1.05×), token eviction.</p>
+      <div class="big">1.7–1.9×</div><div class="small">138 mm² · INT8 safe on quality</div></div>
+    <div class="card"><div class="ctx">128k tokens</div><h3>The KV cache dominates</h3>
+      <p>KV is 77% of the bytes, and only 3 sequences fit in 80 GB.</p>
+      <div class="lab">Build</div><p><b>Compress the KV cache</b>: INT8, or INT4 with Quest sparse attention.</p>
+      <div class="lab">Skip</div><p>HBM alone (1.48×), SRAM (1.02×).</p>
+      <div class="big">4.8–6.2×</div><div class="small">no added area · INT8 safe, INT4 borderline</div></div>
+    <div class="card"><div class="ctx">512k tokens</div><h3>Capacity is the wall</h3>
+      <p>One sequence needs 69 GB; it takes two GPUs.</p>
+      <div class="lab">Build</div><p><b>Compress first, then add HBM.</b></p>
+      <div class="lab">Skip</div><p>HBM alone (1.54×), SRAM (1.02×).</p>
+      <div class="big">14–17×</div><div class="small">138 mm² per GPU</div></div>
+  </div>
+  <p class="strip">Everywhere: extra on-chip SRAM never gives more than <b>1.05×</b> for 263 mm² per GB. It can only remove the bytes it holds.</p>
+</header>
+
+<!-- ===================== 01 THE PROBLEM ===================== -->
+<div class="part" id="problem">
+  <span class="kick">01 · The problem</span>
+  <h2>Every new token re-reads every weight and the whole KV cache.</h2>
+
+  <section class="s" id="s4"><span class="badge">SLIDE 4</span>
+    <h3>Every token re-reads all of memory</h3>
+    <p>Generating one token reads all of the model's weights and the keys and values of every earlier token, then does very little arithmetic with them. Decode time is set by bytes moved, not FLOPs. For LLaMA-3.1-8B on an H100 that is about 1 FLOP of work per byte read, against the 295 the chip needs to be busy: more than 90% of the compute sits idle.</p>
+    <figure><img src="img/overview.webp" data-full="img/full/overview.webp" width="1000" height="487" alt="Overview: the bottleneck, three ways to fix it, our question" loading="lazy" decoding="async">
+    <figcaption>Left: what a decode step reads. Middle: the three levers and what each costs. Right: the question we answer.</figcaption></figure>
+  </section>
+
+  <section class="s" id="s5"><span class="badge">SLIDE 5</span>
+    <h3>The KV cache grows with every token</h3>
+    <p>Weights are read once and shared by the whole batch. The KV cache is read separately for every sequence, so past about 14k tokens (batch 8) it is most of the memory traffic, and it also eats the memory that batching needs.</p>
+    <div class="widget" id="kvw">
+      <h4>Memory one sequence needs (LLaMA-3.1-8B, BF16) · move the slider</h4>
+      <div class="row"><label for="kvctx">Context</label><input type="range" id="kvctx" min="0" max="8" value="6"><span class="val" id="kvctxv"></span></div>
+      <div class="barrow"><span>KV cache, one sequence</span><div class="track"><div class="fill o" id="kvbar"></div></div><span class="val" id="kvgb"></span></div>
+      <div class="barrow"><span>Weights (shared)</span><div class="track"><div class="fill w" style="width:100%"></div></div><span class="val">15 GB</span></div>
+      <div class="res">
+        <div><div class="v" id="kvfit"></div><div class="l">sequences that fit next to the weights in 80 GB</div></div>
+        <div><div class="v" id="kvshare"></div><div class="l">KV share of memory traffic (batch up to 8)</div></div>
+        <div><div class="v" id="kvtok">128 KiB</div><div class="l">KV per token (32 layers, 8 KV heads, 128 dims, BF16)</div></div>
+        <div><div class="v" id="kvtxt"></div><div class="l">what limits decode here</div></div>
+      </div>
+    </div>
+    <p class="more">Paper: Sections I–II · Code: <code>kvroofline/engine.py</code> (<code>crossover_S</code>)</p>
+  </section>
+
+  <section class="s" id="s6"><span class="badge">SLIDE 6</span>
+    <h3>Three ways to buy decode speed</h3>
+    <table>
+      <tr><th>Lever</th><th>What it does</th><th>What it costs</th></tr>
+      <tr><td><b>More on-chip SRAM</b></td><td>keep hot bytes on the die</td><td>263 mm² of die per GB</td></tr>
+      <tr><td><b>More HBM stacks</b></td><td>more bandwidth and capacity</td><td>69 mm² of package per stack</td></tr>
+      <tr><td><b>KV compression</b></td><td>fewer bytes per token: 16→8/4 bits, keep only the tokens that matter</td><td>no area; costs model quality</td></tr>
+    </table>
+    <p>We put all three on one scale: tokens per second gained for each mm² of added silicon, while perplexity may rise by at most 1%. Which option wins turns out to depend on context length.</p>
+  </section>
+</div>
+
+<!-- ===================== 02 WHAT WE BUILT ===================== -->
+<div class="part" id="built">
+  <span class="kick">02 · What we built</span>
+  <h2>An analytical explorer of the memory hierarchy, three closed-form laws, and measurements on two machines.</h2>
+
+  <section class="s" id="s8"><span class="badge">SLIDE 8</span>
+    <h3>Price every chip design on paper first</h3>
+    <p>An H100 with an extra gigabyte of SRAM, or with two more HBM stacks, does not exist, so it cannot be benchmarked. A model that is right where hardware exists can price the hardware that does not. Four steps:</p>
+    <table>
+      <tr><td><b>1 · Count</b></td><td>For each design: the bytes each token reads, the FLOPs it does, the memory it needs.</td></tr>
+      <tr><td><b>2 · Time</b></td><td>Charge every byte and FLOP to the unit that serves it. The slowest unit sets the time per token.</td></tr>
+      <tr><td><b>3 · Filter</b></td><td>Drop designs whose compression costs more than 1% perplexity.</td></tr>
+      <tr><td><b>4 · Rank</b></td><td>Sort the rest by tokens/s per mm² of added silicon.</td></tr>
+    </table>
+  </section>
+
+  <section class="s" id="s9"><span class="badge">SLIDE 9</span>
+    <h3>Each decode step moves two kinds of data</h3>
+    <div class="grid2">
+      <div><p><b>Linear layers:</b> the weights are read once and shared by the batch, so cost barely grows with batch size.</p></div>
+      <div><p><b>Attention:</b> each sequence streams its own history of keys and values, so cost grows with batch × context length.</p></div>
+    </div>
+    <p>Time for one decode step (it produces B tokens, so throughput = B / t):</p>
+    <div class="eq"><span class="t">t</span> = T<sub>w</sub> + B·τ<sub>kv</sub> + t<sub>comm</sub> + t<sub>fixed</sub> &nbsp;&nbsp;&nbsp; <span class="k">tokens/s = B / t</span></div>
+    <table>
+      <tr><td class="mono">T<sub>w</sub></td><td>time to read the weights</td></tr>
+      <tr><td class="mono">B·τ<sub>kv</sub></td><td>time to read the KV cache, per sequence × batch</td></tr>
+      <tr><td class="mono">t<sub>comm</sub></td><td>communication between GPUs</td></tr>
+      <tr><td class="mono">t<sub>fixed</sub></td><td>fixed overhead (kernel launches)</td></tr>
+    </table>
+    <p>Each term is bytes over bandwidth (or FLOPs over peak) on the slowest unit that serves it: HBM, SRAM, tensor cores or CUDA cores.</p>
+    <p class="more">Paper: Section IV · Code: <code>kvroofline/engine.py</code></p>
+  </section>
+
+  <section class="s" id="s10"><span class="badge">SLIDE 10</span>
+    <h3>Every combination of the three levers</h3>
+    <table>
+      <tr><th>Knob</th><th>Values</th><th>Cost</th></tr>
+      <tr><td>On-chip SRAM</td><td>0, 64, 128, 256, 512, 1024 MB</td><td>263 mm² per GB</td></tr>
+      <tr><td>HBM stacks</td><td>+0, +1, +2</td><td>69 mm² per stack</td></tr>
+      <tr><td>KV precision</td><td>BF16, INT8, INT4, INT2 × group 32 / 64 / 128</td><td>0 mm², costs quality</td></tr>
+      <tr><td>Token eviction</td><td>none, StreamingLLM 4k, Quest 4k, Quest 16k</td><td>0 mm², costs quality</td></tr>
+    </table>
+    <p><b>12,672 designs</b>: × 3 contexts (8k, 128k, 512k tokens) × 4 models (LLaMA-3.1-8B, Qwen-2.5-7B, DeepSeek-V2-Lite, LLaMA-3-70B), each scored in well under a millisecond.</p>
+  </section>
+
+  <section class="s" id="s11"><span class="badge">SLIDE 11</span>
+    <h3>From hardware and models to a recommendation</h3>
+    <figure><img src="img/pipeline.webp" data-full="img/full/pipeline.webp" width="1000" height="347" alt="Workflow: inputs, engine, sweep, quality gate, ranking" loading="lazy" decoding="async">
+    <figcaption>Inputs (11 models, 8 accelerators, published area and energy) → roofline engine → sweep → quality gate (ΔPPL ≤ 1%) → Pareto front and laws → validation against H100 counters and Apple M5 timings (errors of 3–6%).</figcaption></figure>
+  </section>
+
+  <section class="s" id="s12"><span class="badge">SLIDE 12</span>
+    <h3>Three short formulas explain the whole sweep</h3>
+    <div class="grid2">
+      <div class="widget"><h4>L1 · SRAM ceiling</h4>
+        <div class="eq" style="font-size:17px">S ≤ 1 / (1 − C/W)</div>
+        <p style="font-size:15px;margin:4px 0">SRAM only saves the bytes it holds, so its speedup is capped by its share of the traffic.</p>
+        <div class="row"><label>C, SRAM (GB)</label><input type="number" id="l1c" value="1" min="0" step="0.25"><label>W, weights (GB)</label><input type="number" id="l1w" value="15" min="1" step="1"></div>
+        <div>ceiling: <span class="val" id="l1o"></span></div>
+        <p class="small" style="font-size:13.5px;color:var(--mute)">0 of 31,680 SRAM designs exceed it.</p></div>
+      <div class="widget"><h4>L2 · Byte-Amdahl</h4>
+        <div class="eq" style="font-size:17px">S = β / ((1−κ) + κβ/r)</div>
+        <p style="font-size:15px;margin:4px 0">Compression speeds up only the KV part of the step: Amdahl's law, counted in bytes.</p>
+        <div class="row"><label>κ, KV share</label><input type="number" id="l2k" value="0.77" min="0" max="1" step="0.01"><label>r, KV shrink</label><input type="number" id="l2r" value="10.2" min="1" step="0.1"><label>β, batch growth</label><input type="number" id="l2b" value="2.667" min="1" step="0.1"></div>
+        <div>speedup: <span class="val" id="l2o"></span></div>
+        <p class="small" style="font-size:13.5px;color:var(--mute)">Defaults: 128k, INT4 + Quest-16k. 0.07% median error.</p></div>
+    </div>
+    <div class="widget"><h4>L3 · Regime switch</h4>
+      <div class="eq" style="font-size:17px">compression beats +k stacks once κ &gt; κ<sub>c</sub> = k / ((n+k)(1 − 1/r)) &nbsp;→&nbsp; S<sub>sw</sub> = S*·κ<sub>c</sub>/(1 − κ<sub>c</sub>)</div>
+      <div class="row"><label>n, stacks today</label><input type="number" id="l3n" value="5" min="1"><label>k, added</label><input type="number" id="l3k" value="2" min="1"><label>r, KV compression</label><input type="number" id="l3r" value="3.52" min="1.1" step="0.1"><label>S*, KV = weights traffic (k tokens)</label><input type="number" id="l3s" value="14.55" step="0.5"></div>
+      <div>κ<sub>c</sub> = <span class="val" id="l3kc"></span> &nbsp; switch at <span class="val" id="l3o"></span> tokens</div>
+      <p class="small" style="font-size:13.5px;color:var(--mute)">Defaults: INT4 g64 vs +2 stacks on LLaMA-3.1-8B, batch 8: 9.7k tokens (the full sweep gives 9.6k). Median error 0.4% over 128 cases.</p></div>
+    <p class="more">Paper: Section V · Code: <code>kvroofline/laws.py</code>, checked on every row by <code>analysis/closed_form.py</code></p>
+    <figure><img src="img/laws_switch.webp" data-full="img/full/laws_switch.webp" width="1000" height="462" alt="L3: speedup of HBM stacks and compression vs context" loading="lazy" decoding="async"><figcaption>L3 on the full engine: zero-area compression overtakes extra HBM at the vertical lines (LLaMA-3.1-8B, H100).</figcaption></figure>
+  </section>
+
+  <section class="s" id="s13"><span class="badge">SLIDE 13</span>
+    <h3>Worked example: LLaMA-3.1-8B on one H100, 128k tokens</h3>
+    <figure><img src="img/worked_example.webp" data-full="img/full/worked_example.webp" width="1000" height="532" alt="Bytes moved per token fall from 22.2 GB to 3.6 GB" loading="lazy" decoding="async"><figcaption>Bytes read from HBM per generated token, and the resulting speedup.</figcaption></figure>
+    <table>
+      <tr><th></th><th class="n">sequences fit</th><th class="n">batch run</th><th class="n">per step</th><th class="n">per token</th><th class="n">speedup</th></tr>
+      <tr><td>BF16 KV</td><td class="n">3</td><td class="n">3</td><td class="n">66.5 GB</td><td class="n"><b>22.2 GB</b></td><td class="n">1×</td></tr>
+      <tr><td>INT4 g64 + Quest-16k</td><td class="n">11</td><td class="n">8</td><td class="n">28.5 GB</td><td class="n"><b>3.6 GB</b></td><td class="n"><b>6.2×</b></td></tr>
+    </table>
+    <p>Quest reads only the 16k most relevant of the 128k tokens, at 4 bits, plus a small page index (8.6 GB per step). 22.2 / 3.6 = 6.2× more tokens per second with no added area. INT8 gives 4.8× and is safe on quality.</p>
+  </section>
+
+  <section class="s" id="s14"><span class="badge">SLIDE 14</span>
+    <h3>The model matches a datacenter GPU and a laptop</h3>
+    <div class="car" aria-label="Related figures"><div class="track" tabindex="0"><figure><img src="img/comp_validation.webp" data-full="img/full/comp_validation.webp" width="1000" height="602" alt="H100: measured vs predicted speedup from KV quantisation" loading="lazy" decoding="async"><figcaption>H100 (vLLM): speedup from KV quantisation, measured vs predicted.</figcaption></figure><figure><img src="img/m5_tpot.webp" data-full="img/full/m5_tpot.webp" width="1000" height="463" alt="Apple M5: measured vs predicted decode time" loading="lazy" decoding="async"><figcaption>Apple M5: decode time vs context, measured (dots) vs predicted (lines), models left out of the fit.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+    <table>
+      <tr><th>Platform</th><th>What is predicted</th><th class="n">Points</th><th class="n">Error</th></tr>
+      <tr><td>H100</td><td>KV-quantisation speedup vs vLLM</td><td class="n">7 pairs</td><td class="n"><b>3.0%</b></td></tr>
+      <tr><td>H100</td><td>HBM bytes per step vs Nsight Compute</td><td class="n">18</td><td class="n">3.3%</td></tr>
+      <tr><td>Apple M5</td><td>decode time, models left out of the fit</td><td class="n">104</td><td class="n"><b>4.6%</b> (datasheet roofline: 35.9%)</td></tr>
+      <tr><td>Apple M5</td><td>our Quest kernels, predicted before timing</td><td class="n">40</td><td class="n"><b>6.1%</b></td></tr>
+    </table>
+    <p class="more">Paper: Section VI</p>
+  </section>
+</div>
+
+<!-- ===================== 03 RESULTS ===================== -->
+<div class="part" id="results">
+  <span class="kick">03 · Results</span>
+  <h2>LLaMA-3.1-8B on H100 at 8k, 128k and 512k tokens, every configuration within 1% perplexity.</h2>
+
+  <section class="s" id="s16"><span class="badge">SLIDE 16</span>
+    <h3>Decode sits far below the compute roof</h3>
+    <div class="car" aria-label="Related figures"><div class="track" tabindex="0"><figure><img src="img/roofline.webp" data-full="img/full/roofline.webp" width="846" height="603" alt="H100 roofline with decode steps" loading="lazy" decoding="async"><figcaption>Decode attention does 1–15 FLOPs per byte; the H100 needs about 295 to be compute-bound.</figcaption></figure><figure><img src="img/crossover.webp" data-full="img/full/crossover.webp" width="1000" height="590" alt="KV share of HBM traffic vs context" loading="lazy" decoding="async"><figcaption>Share of memory traffic that is KV cache, batch 8. Past about 14k tokens it is the larger part: that is where the best lever changes.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </section>
+
+  <section class="s" id="s17"><span class="badge">SLIDE 17</span>
+    <h3>The winning option changes with context length</h3>
+    <figure><img src="img/family_speedup.webp" data-full="img/full/family_speedup.webp" width="1000" height="301" alt="Best gated speedup per lever family at each context" loading="lazy" decoding="async"><figcaption>Best gated speedup per lever family. 8k: add HBM and use 8- or 4-bit KV (1.7–1.9×, 138 mm²). 128k: compress the KV cache (4.8–6.2×, no added area). 512k: compress first, then add HBM (14–17×).</figcaption></figure>
+  </section>
+
+  <section class="s" id="s18"><span class="badge">SLIDE 18</span>
+    <h3>Extra SRAM hits a hard ceiling</h3>
+    <figure><img src="img/laws_sram.webp" data-full="img/full/laws_sram.webp" width="1000" height="443" alt="L1: every SRAM design under the ceiling" loading="lazy" decoding="async"><figcaption>Every SRAM design sits under the L1 ceiling (0 of 31,680 exceed it).</figcaption></figure>
+    <p>The best SRAM design that passes the quality gate gives <b>1.05× for 263 mm²</b>, which is 17–66× less speedup per mm² than one HBM stack. A few hundred megabytes cannot hold a multi-gigabyte working set.</p>
+  </section>
+
+  <section class="s" id="s19"><span class="badge">SLIDE 19</span>
+    <h3>Where compression overtakes more HBM</h3>
+    <p>The closed form puts the switch from two extra HBM stacks to INT4 KV at <b>9.7k tokens</b> (batch 8); the full sweep puts it at 9.6k. Against one extra stack it is 4.5k; for FP8 against two stacks, 19k. Across 128 cases the median error is 0.4%, so one formula replaces the sweep for this decision.</p>
+    <table>
+      <tr><th>Compression (r)</th><th class="n">vs +1 stack</th><th class="n">vs +2 stacks</th></tr>
+      <tr><td>FP8 (2.0)</td><td class="n">7.3k</td><td class="n">19.4k</td></tr>
+      <tr><td>INT4 g64 (3.5)</td><td class="n">4.5k</td><td class="n">9.7k</td></tr>
+      <tr><td>INT2 g64 (6.3)</td><td class="n">3.7k</td><td class="n">7.5k</td></tr>
+    </table>
+    <p class="more">LLaMA-3.1-8B, batch 8; above this context compression beats adding the stacks. Paper: Table III.</p>
+  </section>
+
+  <section class="s" id="s20"><span class="badge">SLIDE 20</span>
+    <h3>What the datasheet does not tell you</h3>
+    <div class="car" aria-label="Related figures"><div class="track" tabindex="0"><figure><img src="img/m5_decomp.webp" data-full="img/full/m5_decomp.webp" width="1000" height="369" alt="Apple M5: attention bandwidth reached vs micro-benchmark" loading="lazy" decoding="async"><figcaption>Attention bandwidth reached per model, and predicted by a short benchmark.</figcaption></figure><figure><img src="img/m5_layout.webp" data-full="img/full/m5_layout.webp" width="1000" height="623" alt="Apple M5: measured over predicted vs batch for two layouts" loading="lazy" decoding="async"><figcaption>Measured / predicted decode time vs batch, for two activation layouts.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+    <p>Attention reaches only 36–80% of peak bandwidth, depending on head shape, and a short micro-benchmark at the model's shape predicts it. With <span class="mono">[B,1,H]</span> activations the weights are re-read for every sequence: decode is 3.7× slower at batch 8.</p>
+  </section>
+
+  <section class="s" id="s21"><span class="badge">SLIDE 21</span>
+    <h3>Sparse attention, predicted before measuring</h3>
+    <div class="grid2">
+      <figure><img src="img/m5_quest.webp" data-full="img/full/m5_quest.webp" width="990" height="710" alt="Quest speedup predicted vs measured" loading="lazy" decoding="async"></figure>
+      <div>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0">3.4×</div><div class="small">faster decode: our Quest kernels read only the top pages of the KV cache (1k-token budget).</div></div><br>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0">6.1%</div><div class="small">decode-time error, predicted out of sample on 40 points before the kernels were timed.</div></div><br>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0;color:var(--orange)">17%</div><div class="small">speedup-ratio error: gathering scattered pages costs bandwidth the model does not yet charge for.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="s" id="s22"><span class="badge">SLIDE 22</span>
+    <h3>What compression costs in accuracy</h3>
+    <figure><img src="img/quality_v2.webp" data-full="img/full/quality_v2.webp" width="1000" height="464" alt="Measured perplexity change per KV setting and model" loading="lazy" decoding="async"><figcaption>5 models · PG-19 (4k tokens) and WikiText-2 (2k) · paired 95% intervals · dashed line: the 1% gate.</figcaption></figure>
+    <div class="cards">
+      <div class="card"><div class="ctx">INT8</div><div class="big" style="border:0;padding:0;margin:4px 0">5 of 5 pass</div><div class="small">below 0.1% on every model</div></div>
+      <div class="card"><div class="ctx">INT4 g64</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--orange)">1 of 5 pass</div><div class="small">+0.7 to +1.8%: close to the gate, so check per model</div></div>
+      <div class="card"><div class="ctx">StreamingLLM</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--orange)">0 of 5</div><div class="small">dropping old tokens costs 1.5–3.5%</div></div>
+    </div>
+    <p class="more">Per-tensor FP8 fails on Qwen (outlier channels). Quest-16k quality at 128k and 512k is <b>not measured</b>. Paper: Section VII.</p>
+  </section>
+</div>
+
+<!-- ===================== 04 VERDICT ===================== -->
+<div class="part" id="verdict">
+  <span class="kick">04 · Takeaways</span>
+  <h2>What to build, by context length.</h2>
+
+  <section class="s" id="s23"><span class="badge">SLIDE 23</span>
+    <h3>The verdict, with the reason</h3>
+    <table>
+      <tr><th>Context</th><th>What limits decode</th><th>Build</th><th>Result</th><th>Skip</th></tr>
+      <tr><td><b>8k</b></td><td>Weights, 64% of bytes; batch 8 fits easily (687 tok/s)</td><td>INT8 KV (free), then <b>+2 HBM stacks</b></td><td>INT8 alone 1.22×; with 2 stacks <b>1.71×</b>; INT4 1.89× (138 mm²)</td><td>SRAM (1.05× for 263 mm²); eviction (cache is a third of traffic)</td></tr>
+      <tr><td><b>128k</b></td><td>KV cache, 77% of bytes; only 3 sequences fit (91 tok/s)</td><td><b>INT8 KV + Quest-16k</b>, then +2 stacks</td><td><b>4.77×</b> (INT8) to <b>6.23×</b> (INT4) at 0 mm²; 7.7–8.7× with +2 stacks</td><td>SRAM (1.02×); HBM alone (1.48×)</td></tr>
+      <tr><td><b>512k</b></td><td>Capacity: 68.7 GB per sequence; two GPUs fit B = 1 (48 tok/s)</td><td>Compress <b>first</b>, then <b>+2 stacks</b></td><td>7.9–11.2× at 0 mm²; <b>13.6–17.0×</b> with +2 stacks</td><td>HBM alone (1.54×); SRAM (1.02×)</td></tr>
+    </table>
+    <p><b>Switch point.</b> Move from extra HBM to KV compression at about 10k tokens (batch 8); law L3 gives the exact point for any model and GPU. <b>Quality.</b> INT8 KV passed the 1% gate on all 5 models; INT4 has to be checked per model.</p>
+  </section>
+
+  <section class="s" id="s24"><span class="badge">SLIDE 24</span>
+    <h3>Every option, at every context length</h3>
+    <figure><img src="img/verdict.webp" data-full="img/full/verdict.webp" width="1000" height="333" alt="Speedup matrix: options by context length" loading="lazy" decoding="async"><figcaption>Speedup over BF16 (orange frame: highest raw speedup). SRAM rows never leave 1.0×; the compression rows are free; HBM adds on top. INT4 rows are borderline on quality; Quest-16k quality at 128k and 512k is not measured.</figcaption></figure>
+    <div class="grid2">
+      <div><p><b>8k, why bandwidth.</b> Weights are 64% of the bytes. More HBM speeds up every byte; compressing a third of the traffic can only add a little.</p></div>
+      <div><p><b>128k, why compress.</b> The KV cache is 77% of the bytes and only 3 sequences fit. Compression cuts the bytes and raises the batch, for free.</p></div>
+    </div>
+    <p><b>512k, why both.</b> One sequence needs 69 GB. Compression is the only way to batch; HBM then relieves the weights that are left.</p>
+  </section>
+</div>
+
+
+<!-- ===================== MORE RESULTS ===================== -->
+<div class="part" id="more">
+  <span class="kick">Beyond the slides</span>
+  <h2>Everything else we measured and modelled</h2>
+  <p class="lead">For reading after the talk. Tap a heading to open it; tap any figure to zoom. <a href="#" id="expand">Expand all</a></p>
+
+  <details class="d"><summary>All four models: does the ordering hold?</summary>
+    <p>Yes: compression &gt; HBM ≫ SRAM at long context for every model. Magnitudes differ because only the 8B baseline is capacity-limited at 128k (3 sequences fit) and so gains extra batch. LLaMA-3-70B runs on 8 GPUs; 512k always needs two or more.</p>
+    <div id="alltab"></div>
+    <p class="more">Best design in the sweep within a 1% perplexity rise and measured quality rows; speedup over each model's BF16 baseline on the same hardware. Change the filters in <a href="#explore">the explorer</a>.</p>
+    <figure><img src="img/cross_model.webp" data-full="img/full/cross_model.webp" width="1000" height="316" alt="Best single-lever speedup per model" loading="lazy" decoding="async"><figcaption>Best single-lever speedup per model (H100; LLaMA-3-70B on 8 GPUs).</figcaption></figure>
+  </details>
+
+  <details class="d"><summary>Speedup per mm²: the iso-area frontier</summary>
+    <p>Co-design dominates at every area budget, and the first 69 mm² should buy an HBM stack. The first step of the staircase below (0 mm²) is pure compression; the jumps at 69 and 138 mm² are HBM stacks. SRAM only appears at the far right, adding a few per cent for another 130–260 mm².</p>
+    <div class="car" aria-label="Area frontier and Pareto fronts"><div class="track" tabindex="0"><figure><img src="img/iso_area.webp" data-full="img/full/iso_area.webp" width="1000" height="305" alt="Best gated speedup under an area budget" loading="lazy" decoding="async"><figcaption>Best gated speedup reachable under an added-area budget, per context.</figcaption></figure><figure><img src="img/pareto_8k.webp" data-full="img/full/pareto_8k.webp" width="1000" height="625" alt="Gated Pareto front at 8k" loading="lazy" decoding="async"><figcaption>All gated designs at 8k (LLaMA-3.1-8B, H100). The black staircase is the Pareto front; markers show the lever family.</figcaption></figure><figure><img src="img/pareto_128k.webp" data-full="img/full/pareto_128k.webp" width="1000" height="625" alt="Gated Pareto front at 128k" loading="lazy" decoding="async"><figcaption>The same at 128k: the first steps of the staircase are free compression.</figcaption></figure><figure><img src="img/pareto_512k.webp" data-full="img/full/pareto_512k.webp" width="1000" height="625" alt="Gated Pareto front at 512k" loading="lazy" decoding="async"><figcaption>The same at 512k (two GPUs): compression plus HBM stacks.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </details>
+
+  <details class="d"><summary>Where the speedup comes from: bytes versus batch</summary>
+    <p>Total speedup is a fixed-batch term times a batch-growth term: 6.22 = 3.31 × 1.88 at 128k. Batch growth is 35% of the log-gain at 128k and 30–50% at 512k, so long-context compression gains are partly capacity gains. On a B200 (192 GB) the 128k capacity wall disappears, so the same INT4 + Quest-16k gives 5.3× from traffic alone, against 6.2× on H100.</p>
+    <div class="car" aria-label="Decomposition"><div class="track" tabindex="0"><figure><img src="img/decomposition_h100.webp" data-full="img/full/decomposition_h100.webp" width="1000" height="455" alt="Speedup decomposition, H100" loading="lazy" decoding="async"><figcaption>H100: blue is the fixed-batch traffic cut, orange the batch expansion. Three models, 128k (top) and 512k (bottom).</figcaption></figure><figure><img src="img/decomposition_b200.webp" data-full="img/full/decomposition_b200.webp" width="1000" height="458" alt="Speedup decomposition, B200" loading="lazy" decoding="async"><figcaption>The same decomposition on a B200: the split barely moves.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </details>
+
+  <details class="d"><summary>Energy per token</summary>
+    <p>Fewer bytes moved also means less energy. Model-only (the H100 energy column in our data is not a physical measurement; see limits).</p>
+    <div class="scroll"><table>
+      <tr><th>Context</th><th class="n">BF16 baseline</th><th class="n">Best at 0 mm²</th><th class="n">Best overall</th></tr>
+      <tr><td>8k</td><td class="n">246 mJ/token</td><td class="n">189 (−23%), INT4</td><td class="n">158 (−36%), INT4 + 2 stacks</td></tr>
+      <tr><td>128k</td><td class="n">1,828</td><td class="n">307 (−83%), INT4 + Quest-16k</td><td class="n">256 (−86%), + 2 stacks</td></tr>
+      <tr><td>512k</td><td class="n">6,955</td><td class="n">629 (−91%), INT4 + Quest-16k</td><td class="n">479 (−93%), + 2 stacks</td></tr>
+    </table></div>
+    <p>Extra SRAM <em>raises</em> modelled energy per token by 11–14%: it adds leakage and a larger array for almost no traffic saved.</p>
+  </details>
+
+  <details class="d"><summary>Mechanisms: SRAM after eviction, CUDA-core ceiling, bottleneck map</summary>
+    <p><b>SRAM after eviction.</b> With eviction, 0.5–1 GB of SRAM can hold the whole KV working set, but the step then becomes weight-bound and throughput rises only 1–4%.</p>
+    <div class="car" aria-label="Mechanism figures"><div class="track" tabindex="0"><figure><img src="img/eviction_sram.webp" data-full="img/full/eviction_sram.webp" width="1000" height="589" alt="Eviction schemes with and without 512 MB SRAM" loading="lazy" decoding="async"><figcaption>Adding 512 MB of SRAM to each eviction scheme (left) and the fraction of the KV working set that actually fits on chip (right).</figcaption></figure><figure><img src="img/bottleneck_map.webp" data-full="img/full/bottleneck_map.webp" width="1000" height="332" alt="Dominant bottleneck vs context and batch" loading="lazy" decoding="async"><figcaption>Dominant bottleneck vs batch and context for BF16, INT4 KV, and INT4 KV with 8-bit weights (LLaMA-3.1-8B, 1×H100). Red: weights; blue: attention; the dashed line is the closed-form crossover S*(B).</figcaption></figure><figure><img src="img/hypervolume.webp" data-full="img/full/hypervolume.webp" width="1000" height="339" alt="Pareto hypervolume: hardware only, software only, co-design" loading="lazy" decoding="async"><figcaption>3-D Pareto hypervolume (normalised) for hardware-only, compression-only and co-designed sets, three models and three regimes.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+    <p><b>CUDA-core ceiling.</b> Attention becomes CUDA-bound only when dequantisation exceeds about AI<sub>ridge,CUDA</sub> × bytes per element: 11.2 FLOP/element for INT4 g64 on H100. Standard kernels (6 FLOP/element) stay memory-bound; transform coding, CUDA-core attention, or B200's lower CUDA ridge make it bind.</p>
+    <p><b>Co-design.</b> Measured as the hypervolume of the (speedup, added area, energy) Pareto front, designs that combine hardware and compression cover 33–184% more than the hardware-only and compression-only fronts together.</p>
+  </details>
+
+  <details class="d"><summary>Validation, in detail</summary>
+    <div class="scroll"><table>
+      <tr><th>Apple M5 tier</th><th>Calibration</th><th class="n">Params</th><th class="n">MAPE</th></tr>
+      <tr><td>T0</td><td>datasheet roofline</td><td class="n">0</td><td class="n">35.9%</td></tr>
+      <tr><td>T1</td><td>micro-benchmark efficiencies, per-layer overhead</td><td class="n">1</td><td class="n">11.1%</td></tr>
+      <tr><td>T2</td><td>one efficiency, per-layer overhead</td><td class="n">2</td><td class="n">15.4%</td></tr>
+      <tr><td>T3</td><td>split efficiencies, per-layer overhead</td><td class="n">3</td><td class="n">12.1%</td></tr>
+      <tr><td><b>T1s</b></td><td>per-shape attention micro-benchmark, per-layer overhead</td><td class="n">1</td><td class="n"><b>4.6%</b></td></tr>
+    </table></div>
+    <p>Leave-one-<em>model</em>-out: each model is predicted with parameters fitted on the other four. Decode time is linear in context (median R² = 0.9996), so the slope measures the bandwidth attention actually reaches: 36–80% of peak, depending on head shape.</p>
+    <p><b>H100.</b> Against 18 Nsight Compute points the model's per-step bytes are within 3.3% (1.2% with a 0.86 GB/step overhead term). Decode time on 29 held-out points: 12.9% with one fitted efficiency (η = 0.60), 11.5% with separate linear/attention efficiencies (0.76 / 0.42): attention kernels reach far less of peak bandwidth than weight reads. FLOPs and bytes agree with the LLM-Viewer equations within 0.07%.</p>
+    <div class="car" aria-label="Validation figures"><div class="track" tabindex="0"><figure><img src="img/val_hbm.webp" data-full="img/full/val_hbm.webp" width="1000" height="468" alt="H100 predicted vs measured HBM bytes" loading="lazy" decoding="async"><figcaption>H100: predicted vs measured HBM bytes per step (left) and signed error (right).</figcaption></figure><figure><img src="img/val_tpot.webp" data-full="img/full/val_tpot.webp" width="1000" height="457" alt="H100 decode-time parity" loading="lazy" decoding="async"><figcaption>H100: decode-time parity under three calibrations (left) and residual vs context (right).</figcaption></figure><figure><img src="img/laws_amdahl.webp" data-full="img/full/laws_amdahl.webp" width="1000" height="449" alt="L2 prediction vs engine" loading="lazy" decoding="async"><figcaption>Law L2 against the full engine for every compression row (median error 0.07%, 98% within 1%).</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </details>
+
+  <details class="d"><summary>Measured quality, in full</summary>
+    <p>Five model/dataset settings (Qwen2.5-0.5B and -1.5B and SmolLM2-1.7B on PG-19 at 4k tokens; Qwen2.5-1.5B and TinyLlama-1.1B on WikiText-2 at 2k), 60 rows, KV fake-quantised inside attention, paired bootstrap 95% intervals. PASS if the upper bound is ≤ 1%, FAIL if the lower bound is above 1%, otherwise UNRESOLVED.</p>
+    <div class="scroll"><table>
+      <tr><th>KV setting</th><th>Perplexity change</th><th>PASS / UNRESOLVED / FAIL</th></tr>
+      <tr><td>INT8, group 64 or 128</td><td>−0.01 to +0.11%</td><td>5 / 0 / 0</td></tr>
+      <tr><td>INT4, group 64</td><td>+0.70 to +1.77%</td><td>1 / 2 / 2</td></tr>
+      <tr><td>INT4, group 128</td><td>+1.1 to +2.5%</td><td>mostly FAIL</td></tr>
+      <tr><td>INT2</td><td>+43 to +811%</td><td>FAIL</td></tr>
+      <tr><td>StreamingLLM-1k</td><td>+1.5 to +3.5%</td><td>0 / 1 / 4</td></tr>
+      <tr><td>Quest-1k</td><td>+0.3 to +17% (wide interval)</td><td>3 / 2 / 0</td></tr>
+      <tr><td>INT8 + Quest-1k</td><td></td><td>2 / 2 / 0</td></tr>
+      <tr><td>FP8, per-tensor scale</td><td>+0.3% (TinyLlama) to +98% (Qwen)</td><td>fails on Qwen</td></tr>
+    </table></div>
+    <p>INT8 is safe on every model. INT4 sits at the gate. Per-tensor FP8 fails on Qwen, whose keys have outlier channels. Quest at long context (16k of 128k) was <b>not measured</b>: the small models' windows and our hardware limit contexts to a few thousand tokens.</p>
+  </details>
+
+  <details class="d"><summary>Robustness: what changes the answer, and what does not</summary>
+    <p>No cost or behaviour constant (SRAM density and energy, package weight, HBM energy, access skew, prefix sharing, dequantisation cost) changes the zero-area winner in any regime, and SRAM on the BF16 baseline never exceeds 1.08×. The <em>drivers</em> move magnitudes a lot:</p>
+    <div class="scroll"><table>
+      <tr><th>Zero-area speedup, LLaMA-3.1-8B</th><th class="n">8k</th><th class="n">128k</th><th class="n">512k</th></tr>
+      <tr><td>Default</td><td class="n">1.36×</td><td class="n">6.23×</td><td class="n">11.15×</td></tr>
+      <tr><td>Quality gate 0.5%</td><td class="n">1.36×</td><td class="n">2.70×</td><td class="n">2.14×</td></tr>
+      <tr><td>Quality deltas × 1.5</td><td class="n">1.36×</td><td class="n">6.23×</td><td class="n">2.14×</td></tr>
+      <tr><td>Strict evidence (in-model, in-window rows only)</td><td class="n">1.36×</td><td class="n">6.23×</td><td class="n">1.00×</td></tr>
+      <tr><td>Batch cap 4 / 16</td><td class="n">1.19 / 1.63×</td><td class="n">4.08 / 7.27×</td><td class="n">9.47 / 11.15×</td></tr>
+      <tr><td>Split calibration</td><td class="n">1.58×</td><td class="n">7.31×</td><td class="n">12.08×</td></tr>
+    </table></div>
+    <p>So the <b>ranking is robust, the magnitude is not</b>: it depends on the quality gate, the batch cap and what quality evidence you accept. Under strict evidence the other three models fall back to hardware only, because the original quality table has no in-window rows for them.</p>
+    <div class="car" aria-label="Robustness figures"><div class="track" tabindex="0"><figure><img src="img/sensitivity.webp" data-full="img/full/sensitivity.webp" width="1000" height="379" alt="Zero-area speedup under each perturbation" loading="lazy" decoding="async"><figcaption>Zero-area speedup under each perturbation (grey: constants; blue: drivers).</figcaption></figure><figure><img src="img/strict.webp" data-full="img/full/strict.webp" width="1000" height="316" alt="Lenient vs strict quality evidence" loading="lazy" decoding="async"><figcaption>Zero-area speedup with lenient vs strict quality evidence, per model.</figcaption></figure><figure><img src="img/batch_cap.webp" data-full="img/full/batch_cap.webp" width="1000" height="442" alt="128k speedup vs batch cap" loading="lazy" decoding="async"><figcaption>128k speedup and decode time vs the sweep's batch cap. Uncapped, INT4 + Quest fits batch 11 and reaches 7.26×.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </details>
+
+  <details class="d"><summary>Assumptions and constants</summary>
+    <div class="scroll"><table>
+      <tr><th>Parameter</th><th>Value</th><th>Source</th></tr>
+      <tr><td>SRAM density</td><td>3.9 MB/mm² (263 mm² per GB)</td><td>TSMC N5/N4 6T bitcell + periphery</td></tr>
+      <tr><td>SRAM dynamic energy</td><td>0.10 + 0.02√C pJ/bit</td><td>CACTI 7.0 at 5 nm</td></tr>
+      <tr><td>HBM3 PHY / package</td><td>14 / 110 mm² per stack (package weighted 0.5 → 69 mm²)</td><td>Synopsys HBM3 PHY; CoWoS</td></tr>
+      <tr><td>HBM3 / HBM3e energy</td><td>3.9 / 3.5 pJ/bit</td><td>JEDEC JESD238; SK Hynix</td></tr>
+      <tr><td>H100 SXM5</td><td>989 TFLOP/s BF16, 67 TFLOP/s FP32, 3.35 TB/s, 80 GB</td><td>Hopper whitepaper</td></tr>
+      <tr><td>Apple M5</td><td>153 GB/s unified LPDDR5X</td><td>measured micro-benchmarks</td></tr>
+    </table></div>
+    <p>The sweep varies SRAM (0–1024 MB, pinned to KV or weights), HBM stacks (0–2), KV precision (BF16/INT8/INT4/INT2, group 32/64/128) and eviction (none, StreamingLLM-4k, Quest-4k, Quest-16k) in three regimes: 8k, 128k and 512k (two GPUs). Batch is min(8, largest batch that fits in 90% of memory). Quality gate: perplexity rise ≤ 1%, from a lookup table of measured and original rows. SRAM bandwidth is held fixed with capacity, which favours SRAM, so its poor showing is conservative.</p>
+  </details>
+
+  <details class="d"><summary>Data, code and how to reproduce</summary>
+    <ul>
+      <li><a href="https://github.com/HARSH070105/KV-Roofline">Repository</a> · <a href="FINAL_PAPER.pdf">Paper (PDF, 20 pages)</a> · <a href="FINAL_REPORT.md">Report (markdown)</a> · <a href="KV_Roofline_Slides.pdf">Slides (PDF)</a></li>
+      <li>Headline numbers: <a href="https://github.com/HARSH070105/KV-Roofline/blob/master/results/report/headline_configs.csv">headline_configs.csv</a> · all 12,672 designs: <a href="https://github.com/HARSH070105/KV-Roofline/tree/master/results/sweeps">results/sweeps</a> · laws: <a href="https://github.com/HARSH070105/KV-Roofline/tree/master/results/laws">results/laws</a> · Apple M5: <a href="https://github.com/HARSH070105/KV-Roofline/tree/master/results/m5">results/m5</a> · quality: <a href="https://github.com/HARSH070105/KV-Roofline/tree/master/results/quality">results/quality</a></li>
+      <li>Measurements: <a href="https://github.com/HARSH070105/KV-Roofline/tree/master/data">data/</a> (H100 timings and byte counters, Apple M5 timings, per-model quality with confidence intervals, raw logs)</li>
+      <li>Your own GPU: <a href="https://github.com/HARSH070105/KV-Roofline/blob/master/notebooks/colab_gpu_runs.ipynb">Colab notebook</a> runs the measurement campaign on any CUDA GPU and prints the model's error for it.</li>
+    </ul>
+    <pre class="code">git clone https://github.com/HARSH070105/KV-Roofline
+cd KV-Roofline &amp;&amp; pip install -r requirements.txt
+python -m pytest -q tests                    # 42 tests
+python scripts/run_dse.py --model llama3.1-8b --hw h100 \
+   --quality-csv data/quality_table.csv --calib data/calib.json
+python analysis/headline_table.py            # the headline table</pre>
+    <p class="more">A Colab T4 run was attempted but used emulated BF16 and was discarded; the notebook now picks FP16 on GPUs older than Ampere.</p>
+  </details>
+</div>
+
+<!-- ===================== EXPLORER ===================== -->
+<div class="part" id="explore">
+  <span class="kick">Try it</span>
+  <h2>What should I build?</h2>
+  <p class="lead">Pick a model and context, set your quality gate and area budget, and see the best design in the sweep. Every number is a row of the 12,672-design sweep; nothing is re-modelled in your browser.</p>
+
+  <div class="widget" id="ex">
+    <div class="row">
+      <label>Model <select id="exm"><option value="llama3.1-8b">LLaMA-3.1-8B (1 GPU)</option><option value="qwen2.5-7b">Qwen-2.5-7B (1 GPU)</option><option value="deepseek-v2-lite">DeepSeek-V2-Lite (1 GPU)</option><option value="llama3-70b">LLaMA-3-70B (8 GPUs)</option></select></label>
+      <label>Context <select id="exc"><option>8k</option><option selected>128k</option><option>512k</option></select></label>
+      <label>Quality gate (max perplexity rise) <select id="exg"><option value="0.25">0.25%</option><option value="0.5">0.5%</option><option value="1" selected>1%</option><option value="2">2%</option></select></label>
+    </div>
+    <div class="row"><label for="exa">Added area budget</label><input type="range" id="exa" min="0" max="400" step="1" value="138"><span class="val" id="exav"></span></div>
+    <div class="row">
+      <label><input type="checkbox" id="exq" checked> only designs whose quality row is measured</label>
+      <label><input type="checkbox" id="exi"> INT8 or wider only (no INT4/INT2)</label>
+      <label><input type="checkbox" id="exe"> no token eviction</label>
+    </div>
+
+    <div id="exres"></div>
+    <h4 style="margin-top:18px">Best design per lever, under the same limits</h4>
+    <div id="exbars"></div>
+    <p class="small" style="font-size:13.5px;color:var(--mute);margin-top:12px">Speedup is tokens/s over the BF16 baseline on the same hardware. Energy is model-only. Quality deltas come from the sweep's table; INT8/INT4 rows are backed by our measurements, Quest-16k at 128k and 512k is not. The sweep samples 8k, 128k and 512k only; between them use law L3 above.</p>
+  </div>
+</div>
+
+<!-- ===================== LIMITS AND Q&A ===================== -->
+<div class="part" id="qa">
+  <span class="kick">Wrap-up</span>
+  <h2>What we showed, and what is still open</h2>
+  <section class="s" id="s25"><span class="badge">SLIDE 25</span>
+    <div class="grid2">
+      <div><h3 style="font-size:21px">What we showed</h3>
+        <p><b>A checkable model of decode.</b> Two traffic groups on four roofs, with the batch limited by memory. All 12,672 designs scored in seconds.</p>
+        <p><b>Three closed-form laws.</b> SRAM ceiling (0 violations in 31,680), byte-Amdahl (0.07% error), regime switch (0.4%).</p>
+        <p><b>Agreement with hardware.</b> H100 speedups within 3.0%; Apple M5 decode time within 4.6% on models outside the fit; sparse-attention decode within 6.1%.</p>
+        <p><b>Measured quality.</b> INT8 safe everywhere, INT4 borderline, StreamingLLM fails.</p></div>
+      <div><h3 style="font-size:21px">Limits</h3>
+        <p><b>Quality on small models.</b> Measured on models up to 3B and contexts up to 4k; 128k and 512k quality is extrapolated.</p>
+        <p><b>Page gathers not charged.</b> Hence the 17% error on the sparse-attention speedup ratio.</p>
+        <p><b>Constants from the literature.</b> SRAM and HBM area and energy come from published die data, not our own layouts. H100 inputs are audited in the repo, not re-measured here.</p>
+        <p><b>Decode only.</b> Prefill and time to first token are out of scope.</p></div>
+    </div>
+    <p class="strip"><b>A clear recommendation:</b> more HBM for short contexts, KV compression beyond about 10k tokens, never extra SRAM.</p>
+  </section>
+
+  <section class="s" id="s26"><span class="badge">SLIDE 26</span>
+    <h3>Questions?</h3>
+    <div class="qa">
+      <details><summary>Why not FP8 KV?</summary><p>Per-tensor FP8 fails the quality gate on Qwen (+88 to +98% perplexity) because its keys have outlier channels. It would need per-channel or group scales.</p></details>
+      <details><summary>Does this hold on Blackwell or other GPUs?</summary><p>B200, H200, A100, L4, RTX 4090 and T4 presets are included. The laws are hardware-agnostic: only bandwidth, capacity and area change. On a B200 the 128k capacity wall disappears (192 GB fits batch 8), so compression gives 5.3× from traffic alone, against 6.2× on H100.</p></details>
+      <details><summary>What about prefill?</summary><p>Out of scope: prefill is compute-bound, so a different roofline applies.</p></details>
+      <details><summary>Is Quest-16k quality at 128k measured?</summary><p>No. Quest was measured at up to 4k tokens on small models. The 128k and 512k rows assume it holds; under a 0.5% gate the 128k gain falls to 2.7×.</p></details>
+      <details><summary>Why trust an analytical model?</summary><p>It is checked against Nsight counters, vLLM and our own M5 timings (3–6% error), and the closed-form laws hold on every sweep row. The repo regenerates every number.</p></details>
+      <details><summary>How robust are the rankings?</summary><p>Rankings hold under every cost-constant perturbation we tried (SRAM never above 1.08×). Magnitudes move with the quality gate, batch cap and evidence policy; see Section IX of the paper.</p></details>
+    </div>
+  </section>
+</div>
+
+
+<div class="part" id="glossary">
+  <span class="kick">Reference</span>
+  <h2>Glossary</h2>
+  <dl class="gl">
+    <dt>Decode</dt><dd>Generating text one token at a time, after the prompt has been read. Each step reads all weights and the whole KV cache.</dd>
+    <dt>KV cache</dt><dd>The stored keys and values of every earlier token, so attention need not recompute them. Grows with context length and batch size.</dd>
+    <dt>HBM / SRAM</dt><dd>HBM is the large off-chip memory next to the GPU (80 GB, 3.35 TB/s on an H100). SRAM is the small, fast memory on the chip itself; a gigabyte of it costs 263 mm² of die.</dd>
+    <dt>Roofline, arithmetic intensity, ridge</dt><dd>A chip's speed is capped by compute or by memory bandwidth, whichever is lower. Arithmetic intensity is FLOPs per byte moved; the ridge is the intensity (295 on an H100) above which compute is the limit. Decode sits at 1–15.</dd>
+    <dt>Batch</dt><dd>How many sequences are decoded together. Weights are read once per step and shared; each sequence reads its own KV cache.</dd>
+    <dt>Quantisation (INT8, INT4, group size)</dt><dd>Storing the KV cache in 8 or 4 bits instead of 16. A group size of 64 means one scale and offset per 64 values.</dd>
+    <dt>Token eviction, StreamingLLM, Quest</dt><dd>Reading or keeping only some tokens. StreamingLLM keeps the first and most recent tokens. Quest keeps everything but reads only the pages that look most relevant to the current token (the "top pages").</dd>
+    <dt>GQA, MLA</dt><dd>Attention designs that shrink the KV cache: grouped-query attention shares keys and values across several query heads; multi-head latent attention (DeepSeek) stores a compressed latent.</dd>
+    <dt>Perplexity gate</dt><dd>Our quality rule: a design is allowed only if language-model perplexity rises by at most 1% against the uncompressed model.</dd>
+    <dt>Pareto front</dt><dd>The designs that nothing else beats on speed, area and energy at the same time.</dd>
+    <dt>MAPE</dt><dd>Mean absolute percentage error between predicted and measured values.</dd>
+  </dl>
+</div>
+
+<footer>
+  <p><b>KV-Roofline</b> · Harsh Kapoor, Ashlin K. Sunil · IIIT Hyderabad · Advanced Memory Circuits and Systems</p>
+  <p><a href="FINAL_PAPER.pdf">Paper (PDF)</a> · <a href="KV_Roofline_Slides.pdf">Slides (PDF)</a> · <a href="https://github.com/HARSH070105/KV-Roofline">Code, data and measurements</a> · <a href="https://github.com/HARSH070105/KV-Roofline/blob/master/notebooks/colab_gpu_runs.ipynb">Colab notebook for other GPUs</a></p>
+</footer>
+</div>
+<script src="assets/app.js"></script>
+</body>
+</html>

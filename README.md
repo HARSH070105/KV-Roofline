@@ -9,14 +9,17 @@ Harsh Kapoor, Ashlin K. Sunil · IIIT Hyderabad · Advanced Memory Circuits and 
 Generating each token of a long-context LLM reads every weight and the whole KV cache from memory, so decode
 is limited by memory traffic, not compute. This project asks which option buys the most decode throughput per
 mm² of added silicon while perplexity rises by at most 1%: **more on-chip SRAM, more HBM stacks, or KV-cache
-compression**. It contains an analytical model (`kvroofline`), a 14,976-design sweep, three closed-form laws,
+compression**. It contains an analytical model (`kvroofline`), a 12,672-design sweep, three closed-form laws,
 validation on an H100 and an Apple M5, and per-model quality measurements.
+
+![The question: SRAM, HBM or KV compression?](docs/figures/png/fig_overview.png)
 
 | Deliverable | Where |
 |---|---|
 | Report (paper) | [`docs/FINAL_PAPER.pdf`](docs/FINAL_PAPER.pdf), source [`docs/FINAL_PAPER.tex`](docs/FINAL_PAPER.tex) |
 | Report (markdown) | [`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md) |
-| Slides (25, Figma) and speaker guide | [`docs/PRESENTATION.md`](docs/PRESENTATION.md) |
+| Slides (26, PDF) | [`docs/KV_Roofline_Slides.pdf`](docs/KV_Roofline_Slides.pdf) |
+| Project page (follow-along for the talk, with an interactive explorer) | [`docs/index.html`](docs/index.html), published with GitHub Pages |
 | Headline numbers | [`results/report/headline_configs.csv`](results/report/headline_configs.csv) |
 | Run on any Colab GPU | [`notebooks/colab_gpu_runs.ipynb`](notebooks/colab_gpu_runs.ipynb) |
 
@@ -24,17 +27,40 @@ validation on an H100 and an Apple M5, and per-model quality measurements.
 
 ## Results
 
-**What to build (LLaMA-3.1-8B on H100, perplexity within 1%)**
+### Verdict: what to build at each context length
 
-| Context | What limits decode | Best option | Speedup | Added area |
+LLaMA-3.1-8B on one H100 (512k on two GPUs), every design within 1% perplexity, speedup over the BF16 baseline.
+
+| Context | What limits decode | Build | Result | Skip |
 |---|---|---|---|---|
-| 8k | weights (64% of bytes) | +2 HBM stacks with INT8 or INT4 KV | 1.71–1.89× | 138 mm² |
-| 128k | KV cache (77% of bytes; only 3 sequences fit) | INT8 or INT4 KV + Quest-16k | 4.77–6.23× | 0 mm² |
-| 512k (2 GPUs) | capacity (one sequence needs 69 GB) | compress, then +2 HBM stacks | 13.6–17.0× | 138 mm² |
-| any | — | +1 GB on-chip SRAM | ≤ 1.05× | 263 mm² |
+| **8k** | Weights, 64% of bytes; batch 8 fits easily (687 tok/s) | INT8 KV (free), then **+2 HBM stacks** | INT8 alone 1.22× (0 mm²); INT8 + 2 stacks **1.71×**; INT4 g64 1.89× (138 mm²) | SRAM (1.05× for 263 mm²); eviction (cache is only a third of the traffic) |
+| **128k** | KV cache, 77% of bytes, and only 3 sequences fit (91 tok/s) | **INT8 KV + Quest-16k**, then +2 stacks | **4.77×** (INT8) to **6.23×** (INT4) at 0 mm²; 7.7–8.7× with +2 stacks; energy per token −78 to −83% | SRAM (1.02×); HBM alone (1.48×) |
+| **512k** | Capacity: one sequence needs 68.7 GB, two GPUs fit B = 1 (48 tok/s) | Compress **first**, then **+2 stacks** | 7.9–11.2× at 0 mm²; **13.6–17.0×** with +2 stacks; energy −93% | HBM alone (1.54×); SRAM (1.02×) |
 
-The lower value in each range uses INT8 KV (measured safe on all five models); the upper uses INT4 g64 KV
-(borderline: +0.7 to +1.8% measured). Quest-16k quality at 128k and 512k is not measured.
+![Speedup of every option at every context length](docs/figures/png/fig_verdict.png)
+
+**Why it changes.** At 8k the step is dominated by weights, so bandwidth helps every byte and compression can only
+shave a third of the traffic. At 128k the KV cache is most of the traffic *and* limits the batch, so compression
+(fewer bytes per token, more sequences per step) fixes both walls at no area cost; once it does, the weights
+are the wall again and extra HBM pays. At 512k capacity decides everything: only compression raises the batch.
+Between the sampled lengths the closed-form law L3 gives the switch: compression overtakes +2 stacks at 9.7k tokens
+(INT4 g64), 19k (FP8) or 7.5k (INT2) for LLaMA-3.1-8B at batch 8.
+
+| Lever | Verdict | Evidence |
+|---|---|---|
+| On-chip SRAM | **Never worth it for decode**: ≤ 1.05× per GB, 17–66× less speedup per mm² than one HBM stack | L1: 0 of 31,680 rows beat the ceiling; ≤ 1.08× under any perturbation |
+| More HBM stacks | **Buy at short context, and on top of compression at long context** | ranking unchanged by every constant |
+| INT8 KV | **Safe default**, free at any length | passes the 1% gate on 5 of 5 models (≤ 0.11%) |
+| INT4 g64 KV | **Borderline**: check per model | +0.7 to +1.8% measured (1 pass, 2 unresolved, 2 fail) |
+| Quest (top-k pages) | **Largest long-context lever**, least validated | decode time within 6.1% (M5 kernels); Quest-16k quality at 128k/512k **not measured** |
+| StreamingLLM, FP8 per-tensor, INT2 | **Avoid** | fail the gate (StreamingLLM 4 of 5 models; FP8 on Qwen; INT2 +43 to +811%) |
+
+![Where the 6.2× comes from](docs/figures/png/fig_worked_example.png)
+
+**How much to trust it.** *High:* SRAM ≪ HBM at every length, and compression beating HBM above the L3 switch point.
+*Medium:* the size of the long-context compression gain: it falls to 2.70× at 128k and 2.14× at 512k under a 0.5% gate, to
+1.00× at 512k with strict quality evidence, and spans 4.1–7.3× at 128k over batch caps of 4–16.
+*Low (extrapolated):* Quest-16k quality at 128k/512k, H100 energy (model-only), the two-GPU 512k case.
 
 **Closed-form laws** (verified on every sweep row, `analysis/closed_form.py`)
 
@@ -63,6 +89,22 @@ on Qwen because of outlier channels.
 not yet charged in the sweep; H100 inputs audited but not re-measured (energy figures are model-only, see
 [`data/DATA_AUDIT.md`](data/DATA_AUDIT.md)); area and energy constants from the literature; decode only. A
 Colab T4 run used emulated BF16 and was discarded; the notebook now selects FP16 on pre-Ampere GPUs.
+
+---
+
+## Project page
+
+`docs/index.html` is a one-page follow-along for the talk: one section per slide (numbered like the deck), the
+verdict at the top, live versions of the three laws, and an explorer over the 12,672-design sweep (pick a model,
+context, quality gate and area budget; get the best design and the best option per lever). A "More results"
+section (collapsible, for reading afterwards) adds all four models, the iso-area frontier, the speedup
+decomposition, energy, mechanisms, validation and quality tables, robustness, assumptions, a glossary and
+download links. It is built phone-first: related figures are grouped into swipeable carousels (swipe or use the
+arrows), images are small WebP files (about 0.9 MB for all figures; full resolution loads only when you tap to
+zoom), the sweep data loads only when the explorer is reached, and a QR code at the top opens the page on a phone.
+It is plain HTML/CSS/JS with no build step and no external requests. To publish: *Settings → Pages → Deploy from a branch →
+`master` / `/docs`*; the site is then at `https://<user>.github.io/KV-Roofline/`. To view locally, run
+`python3 -m http.server` inside `docs/` and open `localhost:8000` (the explorer loads a JSON file, so it needs a server).
 
 ---
 
@@ -95,6 +137,10 @@ python scripts/sensitivity.py
 python analysis/report_analysis.py && python analysis/closed_form.py && python analysis/headline_table.py
 python analysis/cuda_ceiling_study.py && python analysis/frontier_schemes.py
 python analysis/sram_budget_sweep.py && python analysis/hypervolume_and_validation.py
+python analysis/diagrams.py             # overview, pipeline, worked example, verdict figures
+python analysis/export_png.py           # PNG copies of every figure in docs/figures/png/ (pip install pymupdf)
+python analysis/export_site_data.py     # data for the project-page explorer
+python analysis/export_site_images.py   # lightweight WebP images for the project page (pip install pillow)
 
 # measurements (Apple silicon or CUDA)
 pip install -r requirements-gpu.txt
@@ -149,6 +195,10 @@ KV-Roofline/
 │   ├── cuda_ceiling_study.py      CUDA-core ceiling                      -> results/cuda_ceiling/
 │   ├── frontier_schemes.py        speedup decomposition                  -> results/frontier/
 │   ├── sram_budget_sweep.py       SRAM after eviction                    -> results/frontier/
+│   ├── diagrams.py                overview, pipeline, worked-example and verdict figures
+│   ├── export_png.py              PDF figures -> docs/figures/png/ (for README, web, slides)
+│   ├── export_site_data.py        sweeps -> docs/data/sweep.json (project-page explorer)
+│   ├── export_site_images.py      figures -> docs/img/*.webp (project-page images; needs pillow)
 │   └── hypervolume_and_validation.py  co-design hypervolume, LLM-Viewer  -> results/hypervolume/
 ├── data/                  inputs and measurements
 │   ├── measurements.csv · hbm_bytes.csv · calib.json · calib_split.json    H100
@@ -160,9 +210,11 @@ KV-Roofline/
 │   ├── sweeps/            <model>_h100/ (sweep, Pareto, plots, RECOMMENDATIONS.md), strict/, robustness/
 │   └── report/ · laws/ · m5/ · quality/ · cuda_ceiling/ · frontier/ · hypervolume/
 ├── docs/
-│   ├── FINAL_PAPER.tex / .pdf · references.bib · figures/   the report
+│   ├── FINAL_PAPER.tex / .pdf · references.bib   the report (20 pages)
+│   ├── figures/           report figures (PDF) and figures/png/ (same, for the web)
 │   ├── FINAL_REPORT.md    markdown version of the report
-│   ├── PRESENTATION.md    deck outline, speaker notes, likely questions
+│   ├── KV_Roofline_Slides.pdf   the talk (26 slides)
+│   ├── index.html · assets/ · data/sweep.json   the project page (GitHub Pages, served from docs/)
 │   └── course/            mid-evaluation deck and literature review
 ├── notebooks/colab_gpu_runs.ipynb   measurement campaign on any Colab GPU
 ├── tests/                 42 unit tests
@@ -184,4 +236,4 @@ t = T_w + B·τ_kv + t_comm + t_fixed          tokens/s = B / t
 `t_comm`: communication between GPUs · `t_fixed`: launch overhead. The engine also models quantisation
 metadata, dequantisation and softmax on CUDA cores, the Quest page index, SRAM hit rate, MoE expert touch,
 MLA under tensor parallelism and memory-capacity limits; area and energy come from published die data.
-See Sections III–V of the report.
+See Sections IV–V of the report.

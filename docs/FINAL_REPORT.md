@@ -23,7 +23,7 @@ As context lengths grow from thousands to hundreds of thousands of tokens, this 
 - **Bandwidth wall:** Every generated token requires reading gigabytes of weights and KV-cache state from off-chip High Bandwidth Memory (HBM) while doing very little arithmetic per byte.
 - **Capacity wall:** The KV cache scales linearly with batch size and context length. For LLaMA-3.1-8B in BF16, a single 128k-token sequence occupies `17.2 GB`—exceeding the `15.0 GB` of model weights—so an 80 GB NVIDIA H100 fits at most `B = 3` concurrent sequences.
 
-![Problem overview](figures/fig_overview.pdf)
+![Problem overview](figures/png/fig_overview.png)
 *Figure 1 (`fig_overview.pdf`): Decode reads both shared weights and per-sequence KV caches from HBM while leaving compute largely idle. We evaluate three architectural and algorithmic levers on a unified tokens/s-per-mm² and `ΔPPL ≤ 1%` scale.*
 
 Three families of solutions compete to break this bottleneck, yet they are rarely compared on equal terms (Fig. 1):
@@ -34,7 +34,7 @@ Three families of solutions compete to break this bottleneck, yet they are rarel
 
 Prior work typically studies compression on fixed GPUs or evaluates hardware changes in isolation. Answering an architect's real question—*where should the next square millimetre of silicon go, and when does zero-area software compression make hardware expansion unnecessary?*—requires one calibrated framework that prices hypothetical hardware alongside measured accuracy costs.
 
-![kvroofline pipeline](figures/fig_pipeline.pdf)
+![kvroofline pipeline](figures/png/fig_pipeline.png)
 *Figure 2 (`fig_pipeline.pdf`): End-to-end `kvroofline` workflow—inputs feed a four-roof decode engine, a 12,672-design sweep, and a `ΔPPL ≤ 1%` gate, anchored by H100 and Apple M5 validation and distilled into laws L1–L3.*
 
 ### 1.2 Methodology Overview and Contributions
@@ -61,7 +61,7 @@ In the roofline model, attainable performance is `P = min(P_peak, BW · AI)`. Mo
   AI_attn = 2g / b,       g = H_q / H_kv
   ```
 
-![H100 dual roofline](figures/fig_roofline.png)
+![H100 dual roofline](figures/png/fig_roofline.png)
 *Figure 3 (`fig_roofline.png`): Decode attention and dequantisation (`c_deq = 6`) on the H100 dual roofline. MHA (`llama2-7b`, `1–3.6 FLOP/B`) and GQA (`llama3.1-8b`, `4–14.2 FLOP/B`; `qwen2.5-7b`, `7–24.9 FLOP/B`) sit deep on the bandwidth slope leaving >90% of tensor compute idle; MLA (`deepseek-v2`) reaches `242–860 FLOP/B` and approaches/crosses the tensor compute roof.*
 
 ### 2.2 The Weight-to-KV Crossover (`S*`)
@@ -78,7 +78,7 @@ At `B = 8` in BF16, `S*` spans a `5×` range across architectures (`14.3k` for L
 - **Regime B (128k tokens):** KV-dominated (`65–79%` of traffic); LLaMA-3.1-8B already hits H100's 80 GB capacity wall at `B = 3`.
 - **Regime C (512k tokens, 2 GPUs for 7–16B; 8 GPUs for 70B):** Capacity-bound; one BF16 LLaMA-3.1-8B sequence requires `68.7 GB`, forcing `B = 1` even across two GPUs (`82%` KV traffic).
 
-![Weight-to-KV crossover](figures/fig_crossover.pdf)
+![Weight-to-KV crossover](figures/png/fig_crossover.png)
 *Figure 4 (`fig_crossover.pdf`): KV share of total HBM bytes vs context `S` at `B = 8` (BF16). Dashed line marks the 50% crossover `S*`; grey bands mark Regimes A, B, and C.*
 
 ### 2.3 Compression Knobs and Problem Statement
@@ -130,13 +130,13 @@ Verified across all `38,016` sweep rows (`4 models × 3 regimes × 3 calibration
 | **L2: Byte-Amdahl** | `S_comp = s · β / ((1 - κ) + κ·β/r)` with `s = (n+k)/n` | **0.07%** median abs error over `3,168` rows (p95: `0.35%`); `98.1%` within `1%`; max `0.66%` across all `2,999` memory-bound attention rows. All 59 outliers `>1%` are `attn:cuda`. |
 | **L3: Regime switch** | `κ > κ_c = k / ((n+k)(1 - 1/r))`, `S_sw = S*_t · κ_c / (1 - κ_c)` | INT4 g64 (`r=3.52`) vs `+2` HBM stacks (`B=8`): `κ_c=0.40`, `S_sw = 9.7k` predicted vs `9.6k` engine (`4.5k` vs `+1` stack). **0.38%** median error (max `4.42%`) across 128 cases. |
 
-![L1 SRAM ceiling](figures/fig_laws_sram.pdf)
+![L1 SRAM ceiling](figures/png/fig_laws_sram.png)
 *Figure 5 (`fig_laws_sram.pdf`): L1 engine SRAM speedup vs closed-form ceiling across 31,680 rows (left; 0 violations) and ceiling curves set solely by per-chip weight bytes (right).*
 
-![L2 Byte-Amdahl](figures/fig_laws_amdahl.pdf)
+![L2 Byte-Amdahl](figures/png/fig_laws_amdahl.png)
 *Figure 6 (`fig_laws_amdahl.pdf`): L2 Byte-Amdahl parity across 3,168 rows (left) and error histogram (right); every outlier above 1% is CUDA-core-bound.*
 
-![L3 Regime switch](figures/fig_laws_switch.pdf)
+![L3 Regime switch](figures/png/fig_laws_switch.png)
 *Figure 7 (`fig_laws_switch.pdf`): L3 fixed-batch speedup of `+1`/`+2` HBM stacks vs 0-mm² compression on LLaMA-3.1-8B (`B=8` left, `B=1` right), with vertical lines marking closed-form `S_sw`.*
 
 ---
@@ -150,13 +150,13 @@ Verified across all `38,016` sweep rows (`4 models × 3 regimes × 3 calibration
 - **Fixed-batch KV-quantisation speedup (Fig. 10):** Across 7 matched `(S, B)` pairs (`1.27–2.05×`), global calibration predicts vLLM speedups within **3.0% MAPE** (`10.8%` under split calibration).
 - **LLM-Viewer cross-check:** Dense-model FLOPs, weight bytes, and KV bytes match within **0.07%**; MLA absorbed attention and MoE routed-only weights match exactly (`0.000%`).
 
-![H100 HBM bytes validation](figures/fig_val_hbm.pdf)
+![H100 HBM bytes validation](figures/png/fig_val_hbm.png)
 *Figure 8 (`fig_val_hbm.pdf`): H100 Nsight Compute HBM byte parity (`3.3%` MAPE) and signed residual before/after `0.86 GB/step` overhead (`1.2%` LOO MAPE).*
 
-![H100 TPOT validation](figures/fig_val_tpot.pdf)
+![H100 TPOT validation](figures/png/fig_val_tpot.png)
 *Figure 9 (`fig_val_tpot.pdf`): H100 TPOT parity across ideal (`40.7%`), global (`12.9%`), and split (`11.5%`) calibrations (left), and signed residual vs context (right).*
 
-![H100 compression validation](figures/fig_comp_validation.pdf)
+![H100 compression validation](figures/png/fig_comp_validation.png)
 *Figure 10 (`fig_comp_validation.pdf`): H100 fixed-batch KV-quantisation speedup vs vLLM (`3.0%` MAPE under global calibration).*
 
 ### 5.2 Apple M5 (153 GB/s Unified LPDDR5X) & Sparse Quest Kernels
@@ -176,16 +176,16 @@ Key findings from M5 (Figs. 11–14):
 - **3-D activation layout trap (Fig. 13):** Hugging Face–style `[B, 1, H]` activations force weights to be re-read per sequence on MPS, collapsing linear bandwidth from `113.7 GB/s` (`[B, H]`) to `15.2 GB/s` at `B = 8` (`3.67×` slower vs 2D, `3.48×` vs model prediction, recovering at `B = 16`).
 - **Out-of-sample Quest sparse-attention kernels (Fig. 14):** Over 40 points (`Qwen2.5-1.5B/3B`, budgets `1k` and `4k`, `S ≤ 64k`), custom Quest kernels reach **`3.41×`** speedup over dense decode. Decode time is predicted before timing within `9.6%` MAPE (`5.9%` at 1k, `13.3%` at 4k), dropping to **`6.1%` MAPE** (`3.5%` at 1k, `8.6%` at 4k) when charging the two extra memory passes of non-fused page gathers. Speedup-ratio MAPE is `17.0%`, isolating page-gather bandwidth as the main unmodelled term.
 
-![Apple M5 TPOT parity](figures/fig_m5_tpot.pdf)
+![Apple M5 TPOT parity](figures/png/fig_m5_tpot.png)
 *Figure 11 (`fig_m5_tpot.pdf`): Apple M5 measured decode latency vs leave-one-model-out `T1s` predictions (`4.6%` MAPE).*
 
-![Apple M5 decomposition](figures/fig_m5_decomp.pdf)
+![Apple M5 decomposition](figures/png/fig_m5_decomp.png)
 *Figure 12 (`fig_m5_decomp.pdf`): Apple M5 parity by tier (left) and per-shape attention bandwidth from decode slopes vs micro-benchmark (right, `33–80%` of peak).*
 
-![Apple M5 activation layout](figures/fig_m5_layout.pdf)
+![Apple M5 activation layout](figures/png/fig_m5_layout.png)
 *Figure 13 (`fig_m5_layout.pdf`): Apple M5 `[B,1,H]` vs `[B,H]` activation layout penalty (`3.5–3.7×` slowdown at `B=8`).*
 
-![Apple M5 Quest validation](figures/fig_m5_quest.pdf)
+![Apple M5 Quest validation](figures/png/fig_m5_quest.png)
 *Figure 14 (`fig_m5_quest.pdf`): Apple M5 out-of-sample Quest sparse-attention speedup over dense decode (up to `3.41×`; `6.1%` gather-aware TPOT MAPE).*
 
 ---
@@ -206,7 +206,7 @@ We measured perplexity across 60 configurations (`5` model/dataset settings: `Qw
 | `INT8 g64 + Quest-1k` | `+0.12%` to `+16.9%` | 2 / 2 / 0 (4 settings) | Safe on 2/4, wide CI on 2/4 |
 | `INT4 g64 + Quest-1k` | `+0.74%` to `+8.45%` | 1 / 1 / 3 | Compounds error on Qwen |
 
-![Measured quality v2](figures/fig_quality_v2.pdf)
+![Measured quality v2](figures/png/fig_quality_v2.png)
 *Figure 15 (`fig_quality_v2.pdf`): Measured `ΔPPL` with 95% bootstrap CIs across five settings (open markers: WikiText-2; dashed line: 1% gate).*
 
 ---
@@ -237,7 +237,7 @@ We measured perplexity across 60 configurations (`5` model/dataset settings: `Qw
 
 \* *Quest-16k quality at 128k/512k is from the lookup table and not directly measured at those contexts.*
 
-![Best per knob family](figures/fig_family_speedup.pdf)
+![Best per knob family](figures/png/fig_family_speedup.png)
 *Figure 16 (`fig_family_speedup.pdf`): Best quality-gated (`ΔPPL ≤ 1%`) speedup per knob family across 8k, 128k, and 512k for LLaMA-3.1-8B on H100.*
 
 ### 7.2 Worked Example: Deconstructing the 6.23× Gain at 128k
@@ -246,15 +246,15 @@ We measured perplexity across 60 configurations (`5` model/dataset settings: `Qw
 - **INT8 + Quest-16k (`B = 6`, 435 tok/s, `4.77×`):** **`4.65 GB/token`** (`2.50 GB` weights + `1.08 GB` KV + `1.07 GB` page index).
 - **INT4 g64 + Quest-16k (`B = 8`, 568 tok/s, `6.23×`):** `15.0 GB` weights + `4.9 GB` KV + `8.6 GB` Quest page index for 8 tokens = **`3.56 GB/token`** (`1.87 GB` weights + `0.62 GB` KV + `1.07 GB` index). Crucially, **the page index now exceeds the quantised KV payload itself**, bounding sparse eviction gains. In L2 terms, `κ=0.77`, `r=10.2`, `β=8/3` predict `6.2×` directly.
 
-![Worked example at 128k](figures/fig_worked_example.pdf)
+![Worked example at 128k](figures/png/fig_worked_example.png)
 *Figure 17 (`fig_worked_example.pdf`): HBM traffic per generated token (left) and speedup over BF16 (right) for LLaMA-3.1-8B at 128k on one H100.*
 
 ### 7.3 Iso-Area Frontier and Cross-Model Generalisation
 
-![Iso-area frontier](figures/fig_iso_area.pdf)
+![Iso-area frontier](figures/png/fig_iso_area.png)
 *Figure 18 (`fig_iso_area.pdf`): Best gated speedup under an added-area budget—co-design leads everywhere, with the steepest return at `69–138 mm²` (`1–2` HBM stacks) and negligible return from SRAM beyond `138 mm²`.*
 
-![Cross-model comparison](figures/fig_cross_model.pdf)
+![Cross-model comparison](figures/png/fig_cross_model.png)
 *Figure 19 (`fig_cross_model.pdf`): Best single-lever quality-gated speedup across four architectures on H100 (`70B` on 8 GPUs). At 128k, zero-area compression yields `6.23×` on LLaMA-3.1-8B, `3.81×` on Qwen-2.5-7B (`B` rises `7→8`), `2.67×` on DeepSeek-V2-Lite (MLA fits `B=8` in BF16 and MoE weights expand with `B`), and `2.68×` on LLaMA-3-70B (8 GPUs fit `B=8`); at 512k all four jump to `7.89–11.15×`.*
 
 ### 7.4 Five Architectural Mechanisms
@@ -291,13 +291,13 @@ Across 18 perturbations (`scripts/sensitivity.py`), **no cost or behavioural con
 | Batch cap `B ≤ 4` / `B ≤ 16` | `1.19×` / `1.63×` | `4.08×` / `7.27×` | `9.47×` / `11.15×` |
 | Split calibration (`η_lin=0.76, η_attn=0.42`) | `1.58×` | `7.31×` | `12.08×` |
 
-![Sensitivity tornado](figures/fig_sensitivity.pdf)
+![Sensitivity tornado](figures/png/fig_sensitivity.png)
 *Figure 23 (`fig_sensitivity.pdf`): Zero-area speedup sensitivity across 18 perturbations (grey: cost/behaviour constants; blue: policy/workload drivers).*
 
-![Strict vs lenient quality](figures/fig_strict.pdf)
+![Strict vs lenient quality](figures/png/fig_strict.png)
 *Figure 24 (`fig_strict.pdf`): Lenient vs strict quality evidence across all four swept models.*
 
-![Batch cap sensitivity](figures/fig_batch_cap.pdf)
+![Batch cap sensitivity](figures/png/fig_batch_cap.png)
 *Figure 25 (`fig_batch_cap.pdf`): 128k speedup and TPOT vs batch cap `B`; uncapped INT4+Quest fits `B = 11` and reaches `7.26×`.*
 
 **Limitations.** (1) Analytical model, not cycle-accurate; DSE does not yet charge random page-gather bandwidth (`17%` Quest speedup-ratio error on M5). (2) Quality measured on `≤ 3B` models at `2–4k` tokens; `128k/512k` quality and Quest-16k are extrapolated. (3) Automated audit ([`DATA_AUDIT.md`](../data/DATA_AUDIT.md)) flagged that H100 CSV energy is derived rather than physical (all energy numbers are model-only), some H100 rows lack raw generator logs, and `quality_table.csv` lacks model attribution beyond LLaMA-3.1-8B. (4) SRAM bandwidth is held fixed up to 1 GB (favouring SRAM, yet it still loses). (5) Colab T4 run used emulated BF16 (`46 GB/s`) and was discarded; notebook now selects FP16 on pre-Ampere GPUs. (6) Decode only; prefill is out of scope.
@@ -306,7 +306,7 @@ Across 18 perturbations (`scripts/sensitivity.py`), **no cost or behavioural con
 
 ## 9. Detailed Verdict and Architectural Recommendations
 
-![Verdict matrix](figures/fig_verdict.pdf)
+![Verdict matrix](figures/png/fig_verdict.png)
 *Figure 26 (`fig_verdict.pdf`): Verdict matrix for LLaMA-3.1-8B on H100 (`512k` on 2 GPUs). Orange frames mark highest raw speedup per context; zero-area compression dominates from 128k onward while SRAM stalls at `≤ 1.05×` everywhere.*
 
 ### 9.1 Verdict by Context Length
