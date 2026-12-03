@@ -35,6 +35,8 @@ class ModelConfig:
     rope_dim: int = 0
     moe: Optional[MoE] = None
     role: str = ""
+    max_context: int = 0         # native context window (config.json max_position_embeddings); 0 = unknown
+    tied_embeddings: bool = False  # lm_head shares the input-embedding matrix (counted once in params_total)
 
     # ---- KV layout ----------------------------------------------------------
     @property
@@ -75,8 +77,10 @@ class ModelConfig:
         return float(self.vocab * self.hidden)
 
     def _nonrouted_params(self) -> float:
-        """Params that are always touched for every token (excluding the input embedding table)."""
-        p = self.params_total - self.embed_params
+        """Params that are always touched for every token (excluding the input embedding table).
+        With tied embeddings the shared matrix is the LM head and IS read in full every step, so nothing is
+        subtracted (the embedding lookup itself reads only B rows)."""
+        p = self.params_total - (0.0 if self.tied_embeddings else self.embed_params)
         if self.moe:
             p -= self.moe.n_moe_layers * self.moe.n_routed * self.moe.routed_expert_params
         return p
@@ -113,19 +117,31 @@ def _moe_dsv2() -> MoE:
 
 MODELS: dict[str, ModelConfig] = {m.name: m for m in [
     ModelConfig("llama2-7b", "mha", 32, 4096, 32, 32, 128, 6.74e9, 32000,
-                role="MHA baseline (KIVI, KVQuant)"),
+                role="MHA baseline (KIVI, KVQuant)", max_context=4096),
     ModelConfig("llama3.1-8b", "gqa", 32, 4096, 32, 8, 128, 8.03e9, 128256,
-                role="Main measured model, 128k context"),
+                role="Main measured model, 128k context", max_context=131072),
     ModelConfig("qwen2.5-7b", "gqa", 28, 3584, 28, 4, 128, 7.62e9, 152064,
-                role="Quantization-sensitive second model"),
+                role="Quantization-sensitive second model", max_context=131072),   # 32k native, 128k with YaRN
     ModelConfig("deepseek-v2-lite", "mla", 27, 2048, 16, 16, 128, 15.7e9, 102400,
                 kv_lora_rank=512, rope_dim=64, moe=_moe_dsv2lite(),
-                role="Small MLA model, measured"),
+                role="Small MLA model, measured", max_context=32768),
     ModelConfig("llama3-70b", "gqa", 80, 8192, 64, 8, 128, 70.6e9, 128256,
-                role="Analytical: multi-GPU, capacity-bound"),
+                role="Analytical: multi-GPU, capacity-bound", max_context=131072),  # shapes = Llama-3.1-70B (128k)
     ModelConfig("deepseek-v2", "mla", 60, 5120, 128, 128, 128, 236e9, 102400,
                 kv_lora_rank=512, rope_dim=64, moe=_moe_dsv2(),
-                role="Analytical: near-compute-bound MLA"),
+                role="Analytical: near-compute-bound MLA", max_context=131072),
+    # ---- small open models measured on Apple M5 (v2: second-platform latency + per-model quality) ------------
+    # shapes from each model's HF config.json; params_total = sum of parameter numels of the loaded model
+    ModelConfig("qwen2.5-0.5b", "gqa", 24, 896, 14, 2, 64, 494_032_768, 151936,
+                role="M5-measured, GQA g=7, tied", max_context=32768, tied_embeddings=True),
+    ModelConfig("qwen2.5-1.5b", "gqa", 28, 1536, 12, 2, 128, 1_543_714_304, 151936,
+                role="M5-measured, GQA g=6, tied", max_context=32768, tied_embeddings=True),
+    ModelConfig("qwen2.5-3b", "gqa", 36, 2048, 16, 2, 128, 3_085_938_688, 151936,
+                role="M5-measured, GQA g=8, tied", max_context=32768, tied_embeddings=True),
+    ModelConfig("smollm2-1.7b", "mha", 24, 2048, 32, 32, 64, 1_711_376_384, 49152,
+                role="M5-measured, MHA, tied", max_context=8192, tied_embeddings=True),
+    ModelConfig("tinyllama-1.1b", "gqa", 22, 2048, 32, 4, 64, 1_100_048_384, 32000,
+                role="M5-measured, GQA g=8, untied", max_context=2048),
 ]}
 
 

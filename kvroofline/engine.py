@@ -40,11 +40,25 @@ class SramPolicy:
 
 @dataclass(frozen=True)
 class Calibration:
-    """Scalars fitted against measurements in week 6 (all 1/0 = ideal roofline)."""
-    bw_eff: float = 1.0      # achievable fraction of peak HBM bandwidth
+    """Scalars fitted against measurements in week 6 (all 1/0 = ideal roofline).
+
+    bw_eff applies to every HBM stream unless bw_eff_attn is given, in which case the attention group
+    (KV reads, Quest index, KV write) uses bw_eff_attn and the linear group uses bw_eff. Measured decode
+    shows attention kernels reaching a much lower fraction of peak than weight GEMVs (scripts/validate.py
+    --fit-split). hbm_overhead_gb is a per-step, per-chip traffic term the analytical byte count misses
+    (activations, logits, allocator traffic); it is added to the linear group.
+    """
+    bw_eff: float = 1.0      # achievable fraction of peak HBM bandwidth (linear group, or all if no split)
     tc_eff: float = 1.0
     cuda_eff: float = 1.0
     t_fixed_us: float = 0.0  # per-step fixed overhead (launch, sampling, ...)
+    bw_eff_attn: Optional[float] = None   # attention-group bandwidth efficiency (None = same as bw_eff)
+    hbm_overhead_gb: float = 0.0          # extra bytes per step per chip, GB
+    t_layer_us: float = 0.0               # per-layer per-step fixed overhead (kernel dispatch), us
+
+    @property
+    def attn_bw_eff(self) -> float:
+        return self.bw_eff if self.bw_eff_attn is None else self.bw_eff_attn
 
 
 # --------------------------------------------------------------------------------------
@@ -132,11 +146,13 @@ def evaluate(model: ModelConfig, hw: Hardware, S: int, B: int,
     h_w = weight_hit_rate(C_w, w_read)
 
     w_hbm, w_sram = w_read * (1 - h_w), w_read * h_w
+    w_hbm += calib.hbm_overhead_gb * 1e9   # unmodelled per-step traffic (0 unless calibrated)
     kv_hbm, kv_sram = kv_read * (1 - h_kv), kv_read * h_kv
     attn_hbm = kv_hbm + idx + kv_write
 
     # ---- time ---------------------------------------------------------------------------
     BW = hw.hbm_bw * calib.bw_eff
+    BW_attn = hw.hbm_bw * calib.attn_bw_eff
     Ptc = hw.p_tensor * calib.tc_eff
     Pc = hw.p_cuda * calib.cuda_eff
 
@@ -145,7 +161,7 @@ def evaluate(model: ModelConfig, hw: Hardware, S: int, B: int,
         attn_terms = {"tensor": attn_flops / Ptc, "cuda": (sm_flops + deq_flops) / Pc}
     else:
         attn_terms = {"tensor": 0.0, "cuda": (attn_flops + sm_flops + deq_flops) / Pc}
-    attn_terms["hbm"] = attn_hbm / BW
+    attn_terms["hbm"] = attn_hbm / BW_attn
     attn_terms["sram"] = kv_sram / hw.sram_bw
 
     t_lin = max(lin_terms.values())
@@ -157,7 +173,7 @@ def evaluate(model: ModelConfig, hw: Hardware, S: int, B: int,
     if n > 1:
         per_ar = 2.0 * (n - 1) / n * B * model.hidden * 2.0 / hw.link_bw + ALLREDUCE_LATENCY
         t_comm = 2.0 * L * per_ar
-    t_fixed = calib.t_fixed_us * 1e-6
+    t_fixed = (calib.t_fixed_us + L * calib.t_layer_us) * 1e-6
     t_step = t_lin + t_attn + t_comm + t_fixed
 
     # ---- roofline coordinates --------------------------------------------------------------
@@ -166,7 +182,9 @@ def evaluate(model: ModelConfig, hw: Hardware, S: int, B: int,
     ai_step = flops_chip / hbm_chip if hbm_chip > 0 else float("inf")
     ai_attn = (attn_flops + sm_flops + deq_flops) / attn_hbm if attn_hbm > 0 else float("inf")
     ai_w = lin_flops / w_hbm if w_hbm > 0 else float("inf")
-    attainable = min(Ptc, BW * ai_step)
+    t_mem = w_hbm / BW + attn_hbm / BW_attn            # byte-weighted effective bandwidth (= BW when unsplit)
+    BW_step = hbm_chip / t_mem if t_mem > 0 else BW
+    attainable = min(Ptc, BW_step * ai_step)
     achieved = flops_chip / t_step
 
     if t_lin >= t_attn:

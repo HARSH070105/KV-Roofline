@@ -1,0 +1,42 @@
+{
+  "hbm_mape": 3.320135201120908,
+  "hbm_mean_signed_err": -3.2158642635519694,
+  "hbm_n_underpredicted": 16,
+  "hbm_n": 18,
+  "hbm_overhead_gb": 0.8579108800000004,
+  "hbm_mape_corrected_loo": 1.1811182694459736,
+  "hbm_mean_signed_corrected_loo": 0.40885043816247457,
+  "tpot_mape_ideal_all": 39.12386272255172,
+  "tpot_mape_ideal_heldout": 40.73799058499924,
+  "tpot_mape_global_all": 13.244387457952428,
+  "tpot_mape_global_heldout": 12.909986133981674,
+  "tpot_mape_split_all": 9.082089340968821,
+  "tpot_mape_split_heldout": 11.50241659625352,
+  "split_eff_lin": 0.7595795078812426,
+  "split_eff_attn": 0.42113355702746863,
+  "achieved_bw_tbs_min": 1.5884615384615386,
+  "achieved_bw_tbs_max": 2.6878048780487807,
+  "global_resid_corr_logS": -0.942992818769885,
+  "global_err_S_le_8k": 21.595253821018368,
+  "global_err_S_131k": -18.389067192337613,
+  "split_err_S_le_8k": 13.581374398711292,
+  "split_err_S_131k": -7.255716455408641,
+  "energy_implied_w_if_mJ_range": [
+    0.6829268292682927,
+    1.4418604651162792
+  ],
+  "energy_implied_w_if_J_range_1chip": [
+    682.9268292682927,
+    736.8421052631578
+  ],
+  "model_energy_mj_range": [
+    353.1590688924625,
+    6641.255324404441
+  ],
+  "comp_speedup_mape_ideal": 2.9852339681355975,
+  "comp_speedup_mape_global": 2.985233968143421,
+  "comp_speedup_mape_split": 10.834210316127944,
+  "regB_maxB_bf16": 3,
+  "regB_maxB_int4quest": 11,
+  "regB_fixedB3_speedup_int4quest": 3.3132704485490785
+}

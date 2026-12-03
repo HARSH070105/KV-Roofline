@@ -1,0 +1,106 @@
+{
+ "n_rows_swept": 38016,
+ "L1": {
+  "rows": 31680,
+  "violations_config_bound": 0,
+  "violations_ceiling": 0,
+  "max_sram_speedup": 1.179274151916431,
+  "max_ceiling_in_grid": 1.3387977932437476,
+  "median_tightness": 0.999999999999903,
+  "max_tightness": 1.0000000000006541,
+  "batch_always_unchanged": true
+ },
+ "L2": {
+  "rows": 3168,
+  "median_abs_err_pct": 0.06795563311256354,
+  "p95_abs_err_pct": 0.3468885250115896,
+  "max_abs_err_pct": 41.47221994118889,
+  "frac_within_1pct": 0.9813762626262627,
+  "rows_over_1pct_by_dominant": {
+   "attn:cuda": 30,
+   "linear:hbm": 29
+  },
+  "rows_over_1pct_with_attention_not_cuda_bound": 0,
+  "median_abs_err_pct_attention_memory_bound": 0.06471960525217016,
+  "max_abs_err_pct_attention_memory_bound": 0.6565792777243968,
+  "rows_attention_cuda_bound": 169,
+  "rows_over_1pct_by_model": {
+   "llama3.1-8b": 17,
+   "deepseek-v2-lite": 16,
+   "qwen2.5-7b": 14,
+   "llama3-70b": 12
+  }
+ },
+ "L3": {
+  "cases": 128,
+  "finite_cases": 128,
+  "median_abs_err_pct": 0.377918365811654,
+  "max_abs_err_pct": 4.4220488283625,
+  "llama3.1-8b_B8_global": [
+   {
+    "comp": "FP8",
+    "k": 1,
+    "r": 1.992,
+    "kappa_c": 0.335,
+    "S_closed": 7349.973,
+    "S_engine": 7332.0
+   },
+   {
+    "comp": "FP8",
+    "k": 2,
+    "r": 1.992,
+    "kappa_c": 0.574,
+    "S_closed": 19386.167,
+    "S_engine": 19338.0
+   },
+   {
+    "comp": "INT4 g128",
+    "k": 1,
+    "r": 3.724,
+    "kappa_c": 0.228,
+    "S_closed": 4368.38,
+    "S_engine": 4358.0
+   },
+   {
+    "comp": "INT4 g128",
+    "k": 2,
+    "r": 3.724,
+    "kappa_c": 0.391,
+    "S_closed": 9326.01,
+    "S_engine": 9303.0
+   },
+   {
+    "comp": "INT4 g64",
+    "k": 1,
+    "r": 3.52,
+    "kappa_c": 0.233,
+    "S_closed": 4488.732,
+    "S_engine": 4478.0
+   },
+   {
+    "comp": "INT4 g64",
+    "k": 2,
+    "r": 3.52,
+    "kappa_c": 0.399,
+    "S_closed": 9657.562,
+    "S_engine": 9634.0
+   },
+   {
+    "comp": "INT2 g64",
+    "k": 1,
+    "r": 6.267,
+    "kappa_c": 0.198,
+    "S_closed": 3683.175,
+    "S_engine": 3675.0
+   },
+   {
+    "comp": "INT2 g64",
+    "k": 2,
+    "r": 6.267,
+    "kappa_c": 0.34,
+    "S_closed": 7523.05,
+    "S_engine": 7505.0
+   }
+  ]
+ }
+}

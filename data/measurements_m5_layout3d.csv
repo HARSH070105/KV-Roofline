@@ -1,0 +1,13 @@
+model,hw,n_chips,S,B,kv_bits,group,backend,tpot_ms,tpot_std_ms,peak_mem_gb,energy_mj_per_token,hbm_gb_per_step,evict_policy,evict_budget
+qwen2.5-1.5b,m5,1,512,1,16,0,local-mps-3d,25.9048,0.0634,,,,none,0
+qwen2.5-1.5b,m5,1,512,2,16,0,local-mps-3d,45.7650,0.0415,,,,none,0
+qwen2.5-1.5b,m5,1,512,4,16,0,local-mps-3d,84.6083,0.0396,,,,none,0
+qwen2.5-1.5b,m5,1,512,8,16,0,local-mps-3d,162.8643,0.2238,,,,none,0
+qwen2.5-1.5b,m5,1,8192,1,16,0,local-mps-3d,28.5459,0.0597,,,,none,0
+qwen2.5-1.5b,m5,1,8192,2,16,0,local-mps-3d,51.4464,0.1293,,,,none,0
+qwen2.5-1.5b,m5,1,8192,4,16,0,local-mps-3d,97.0560,0.1182,,,,none,0
+qwen2.5-1.5b,m5,1,8192,8,16,0,local-mps-3d,185.8513,0.2195,,,,none,0
+qwen2.5-1.5b,m5,1,32768,1,16,0,local-mps-3d,36.9048,0.1403,,,,none,0
+qwen2.5-1.5b,m5,1,32768,2,16,0,local-mps-3d,66.6177,0.0847,,,,none,0
+qwen2.5-1.5b,m5,1,32768,4,16,0,local-mps-3d,125.7727,0.2022,,,,none,0
+qwen2.5-1.5b,m5,1,32768,8,16,0,local-mps-3d,249.5480,0.2087,,,,none,0

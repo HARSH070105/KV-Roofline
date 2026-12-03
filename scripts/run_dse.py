@@ -6,7 +6,7 @@ Example:
   python scripts/run_dse.py --model llama3-70b --hw h100 --chips 8 --theta 0.5
   python scripts/run_dse.py --model llama3.1-8b --hw h100 --quality-csv data/quality_table.csv --gate 1.0
 
-Outputs in results/<model>_<hw>/ :
+Outputs in results/sweeps/<model>_<hw>/ :
   <regime>_sweep.csv      every evaluated config (all metrics)
   <regime>_pareto.csv     quality-gated Pareto front (tokens/s up, area down, energy/token down)
   <regime>_*.png          figures
@@ -80,13 +80,20 @@ def main():
     ap.add_argument("--attn-unit", choices=["tensor", "cuda"], default="tensor")
     ap.add_argument("--hbm-speeds", default="1.0", help="comma list of HBM pin-speed scales, e.g. 1.0,1.25 (zero area cost in model: use with care)")
     ap.add_argument("--calib", default=None, help="calibration json from scripts/validate.py --fit")
+    ap.add_argument("--batch-cap", type=int, default=None, help="override the per-regime batch cap (default 8)")
+    ap.add_argument("--strict-quality", action="store_true",
+                    help="evidence policy: only model-attributed rows within the native context and within 2x of S "
+                         "count as measured; unmeasured configurations FAIL the gate (no placeholder)")
+    ap.add_argument("--quality-scale", type=float, default=1.0, help="multiply every quality delta (sensitivity)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
 
     model = get_model(a.model)
-    out = a.out or os.path.join("results", f"{a.model}_{a.hw}")
+    out = a.out or os.path.join("results", "sweeps", f"{a.model}_{a.hw}")
     os.makedirs(out, exist_ok=True)
-    qt = QualityTable.from_csv(a.quality_csv) if a.quality_csv else QualityTable.placeholder()
+    qt = (QualityTable.from_csv(a.quality_csv, model=model.name, max_context=model.max_context or None,
+                                strict=a.strict_quality, scale=a.quality_scale)
+          if a.quality_csv else QualityTable.placeholder())
     calib = Calibration()
     if a.calib:
         import json
@@ -100,11 +107,22 @@ def main():
             regs[2] = (regs[2][0], 2)          # 512k x 64 GB KV needs 2 chips for BF16 baseline
         if a.chips == 1 and model.name in ("llama3-70b", "deepseek-v2"):
             regs = [(r, 8) for r, _ in regs]
+    if a.batch_cap:
+        regs = [(Regime(r.name, r.S, a.batch_cap, r.note), c) for r, c in regs]
+    stacks = [0, 1, 2]
+    if get_hw(a.hw).mem_type != "hbm":
+        stacks = [0]     # GDDR boards have no stackable memory: the HBM-stack knob is not a physical option
+        print(f"note: {a.hw} uses {get_hw(a.hw).mem_type}; HBM-stack knob disabled")
 
     md = [f"# DSE results: {model.name} on {a.hw}\n",
           f"Quality source: **{'measured table ' + a.quality_csv if a.quality_csv else 'PLACEHOLDER heuristic (not measured)'}**; "
           f"gate = {a.gate}%; theta = {a.theta}; rho = {a.rho}; batch mode = {a.batch_mode}; "
-          f"dequant FLOPs/elem = {a.dequant_flops}; attention unit = {a.attn_unit}.\n"]
+          f"dequant FLOPs/elem = {a.dequant_flops}; attention unit = {a.attn_unit}; "
+          f"quality policy = {'STRICT (model-attributed, <= native context, unmeasured fails)' if a.strict_quality else 'lenient'}"
+          f"{'; quality x' + str(a.quality_scale) if a.quality_scale != 1.0 else ''}; "
+          f"batch cap = {a.batch_cap or 'regime default (8)'}; calibration = {a.calib or 'ideal'}.\n"]
+    if get_hw(a.hw).mem_type != "hbm":
+        md.append(f"> {a.hw} has {get_hw(a.hw).mem_type.upper()} memory: the HBM-stack knob is disabled (not a physical option).\n")
     if not a.quality_csv:
         md.append("> WARNING: quality numbers are assumed placeholders. Rankings that depend on the gate are NOT reportable "
                   "until `data/quality_table.csv` is filled with measured values (week 5).\n")
@@ -113,7 +131,7 @@ def main():
         base_hw = get_hw(a.hw, n_chips=chips)
         print(f"\n=== {reg.name}: S={reg.S:,} B<={reg.B} chips={chips} ===")
         try:
-            df = sweep(model, base_hw, reg, Grid(hbm_speed=[float(x) for x in a.hbm_speeds.split(',')]), qt, a.gate, a.batch_mode, a.theta, a.rho, a.dequant_flops,
+            df = sweep(model, base_hw, reg, Grid(hbm_speed=[float(x) for x in a.hbm_speeds.split(',')], hbm_extra_stacks=stacks), qt, a.gate, a.batch_mode, a.theta, a.rho, a.dequant_flops,
                        a.attn_unit, CostParams(), calib)
         except RuntimeError as e:
             print("  SKIPPED:", e)

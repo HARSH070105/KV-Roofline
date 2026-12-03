@@ -44,3 +44,10 @@ $RECYCLE.BIN/
 *.tmp
 /tmp/
 selftest_*.csv
+
+# Local copies of measured model weights (large; see models/README.md)
+models/
+
+docs/PRESENTATION.md
+
+docs/figures/

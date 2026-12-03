@@ -1,198 +1,266 @@
-# Project 13: Roofline-Guided Design-Space Exploration for KV-Cache-Bound Long-Context LLM Inference
+# Roofline-Guided Design-Space Exploration for KV-Cache-Bound Long-Context LLM Inference
 
-**Course Project Final Technical Report & Deliverables Summary**  
-**Team**: Harsh Kapoor, Ashlin K Sunil  
-**Target Accelerators**: NVIDIA Hopper (H100 SXM, H200), Blackwell (B200), Ampere (A100), Ada Lovelace (L4, RTX 4090)  
-**Evaluated Workloads**: LLaMA-3.1-8B, LLaMA-3-70B, DeepSeek-V2-Lite, DeepSeek-V2, Qwen-2.5-7B, LLaMA-2-7B  
+Harsh Kapoor, Ashlin K. Sunil · IIIT Hyderabad · Advanced Memory Circuits and Systems
 
----
+Markdown version of [`FINAL_PAPER.pdf`](FINAL_PAPER.pdf). Figures are in [`figures/`](figures/); every number
+comes from a script in [`../analysis/`](../analysis/) or [`../scripts/`](../scripts/) (commands at the end).
 
-## 1. Executive Summary & Core Question
+## Abstract
 
-### The Core Architectural Challenge
-During large language model (LLM) autoregressive token generation (decode), the computation pattern shifts fundamentally from compute-bound matrix multiplications (GEMM during prefill) to memory-bandwidth-bound matrix-vector products (GEMV). Each generated token requires reading:
-1. **All model weights** from high-bandwidth memory (HBM) into on-chip compute registers.
-2. **The entire accumulated Key-Value (KV) cache** of every past token across all transformer layers.
+Long-context LLM decoding is limited by memory traffic: every token re-reads all weights and the whole KV cache.
+We ask which option buys the most decode throughput per mm² of added silicon at a perplexity cost of at most 1%:
+on-chip SRAM, more HBM stacks, or KV-cache compression. Our analytical model, `kvroofline`, prices 14,976
+designs, and three closed-form laws (an SRAM ceiling, a byte-level Amdahl law and an HBM/compression switch
+point) reproduce the sweep within 0.4% median error. The model predicts H100 compression speedups within 3.0%,
+and Apple M5 decode time within 4.6% on unseen models and 6.1% for our sparse-attention kernels. Measured
+perplexity on five models shows INT8 KV is safe and INT4 borderline. For LLaMA-3.1-8B on H100 the best option
+shifts with context: more HBM at 8k (1.7–1.9×), compression at 128k (4.8–6.2× with no added area), and both at
+512k (14–17×). Extra SRAM never gives more than 1.05×.
 
-As context length $S$ expands from standard lengths ($2\text{k}-8\text{k}$) to ultra-long regimes ($128\text{k}-512\text{k}+$ tokens), KV-cache memory traffic overtakes weight memory traffic by up to $4\times-10\times$. At $128\text{k}$ context on LLaMA-3-70B, a single sequence requires **$42.9\text{ GB}$ of KV cache storage** and reads $320\text{ KiB}$ per generated token.
+## 1. Introduction
 
-### The Research Question
-When scaling context length, three distinct classes of memory-hierarchy interventions can alleviate the decode bottleneck:
-1. **On-Chip SRAM Scaling**: Increasing on-chip cache capacity (pinning active KV subsets or weights).
-2. **HBM Bandwidth & Stacking**: Adding physical HBM stacks (increasing memory bandwidth and physical capacity) or scaling pin signaling rates.
-3. **KV Cache Compression**: Reducing the footprint via low-bit quantization (INT8, INT4, INT2), group scaling, or token eviction (StreamingLLM, Quest).
+Each decode step generates one token per sequence and must read every weight plus every sequence's whole KV
+cache. At 128k tokens one LLaMA-3.1-8B sequence carries 17.2 GB of BF16 KV, more than the weights, and an 80 GB
+H100 holds only three such sequences. Three families of fix exist (on-chip SRAM, more HBM, KV compression by
+quantisation or token eviction); they cost different things and are usually studied separately. This work puts
+them on one scale.
 
-**Question**: *Which memory-hierarchy intervention provides the highest arithmetic-intensity improvement per unit area ($\text{mm}^2$) and per unit energy ($\text{pJ/bit}$ or $\text{mJ/token}$), subject to an empirical accuracy loss constraint ($\le 1\%$ quality degradation)?*
+**Contributions**
 
----
+1. `kvroofline`: a tested (42 unit tests) two-group roofline model of a decode step with four roofs,
+   compression and index overheads, SRAM hit rate, MoE and MLA, memory-capacity limits, and sourced area/energy.
+2. Three closed-form laws that reproduce the 14,976-design sweep.
+3. Validation on an H100 and an Apple M5, including our own sparse-attention (Quest) kernels predicted before timing.
+4. Per-model measured quality with confidence intervals on five open models.
+5. A quality-gated design-space exploration over three context regimes and four large models, with a robustness study.
 
-## 2. Governing Physical Model & Equations
+## 2. Motivation
 
-The tool models the physical execution of each decode step across distinct operational groups, compute roofs, and memory roofs:
+- **Decode is memory-bound.** On an H100 (989 TFLOP/s BF16, 3.35 TB/s) decode attention runs at 1–15 FLOP/byte
+  against a ridge of 295 ([fig_roofline](figures/fig_roofline.png)).
+- **The KV cache grows with context.** For LLaMA-3.1-8B at batch 8 the KV cache is 36% of traffic at 8k, 77% at
+  128k and 82% at 512k, and it uses up the capacity that batching needs.
+- **The design question.** Which of SRAM, HBM or compression, at which context length? That needs a model that
+  can price hardware that does not exist, checked on hardware that does.
 
-### 2.1 The Two-Group Hierarchical Roofline
-Because model weights and the KV cache exhibit vastly different arithmetic intensities, the engine splits execution into two serial groups:
+## 3. Preliminaries
 
-$$\text{Time}_{\text{group}} = \max\left( \frac{\text{FLOPs}_{\text{tensor}}}{P_{\text{tensor}}}, \frac{\text{FLOPs}_{\text{CUDA}}}{P_{\text{CUDA}}}, \frac{\text{Bytes}_{\text{HBM}}}{\text{BW}_{\text{HBM}}}, \frac{\text{Bytes}_{\text{SRAM}}}{\text{BW}_{\text{SRAM}}} \right)$$
+- Roofline: `P = min(P_peak, BW·AI)`; H100 ridge ≈ 295 FLOP/B (tensor cores), ≈ 20 (FP32 CUDA cores).
+- Linear layers: `AI = 2B/b_w`, grows with batch. Attention: `AI = 2g/b` with `g = H_q/H_kv`, independent of
+  context and batch (1 for MHA, 4 for LLaMA-3.1-8B, ~242 for DeepSeek-V2 MLA).
+- Crossover context where KV traffic equals weight traffic: `S* = W·b_w / (B·2·L·H_kv·d_k·b_elem)`. At B = 8:
+  14.3k (LLaMA-3.1-8B), 31k (Qwen-2.5-7B), 53k (LLaMA-3-70B), 72k (DeepSeek-V2-Lite).
+- Compression knobs: group quantisation (`b_elem = bits/8 + 4/G`, newest 128 tokens in BF16), StreamingLLM
+  (sink + recent window), Quest (top-k pages by a min/max key index; the index is read for all tokens).
+- **Problem.** Maximise tokens/s over the BF16 baseline per mm² of added area, subject to ΔPPL ≤ 1% and the
+  memory capacity; report how the answer changes with context. Energy is a secondary, model-only axis.
 
-$$t_{\text{step}} = t_{\text{linear}} + t_{\text{attention}} + t_{\text{comm}} + t_{\text{fixed}}, \quad \text{Tokens/s} = \frac{B}{t_{\text{step}}}$$
+## 4. The kvroofline model
 
-- **Linear Group (Weights)**:
-  $$\text{FLOPs}_{\text{linear}} = 2 \cdot B \cdot \text{ActiveParams}, \quad \text{Bytes}_{\text{weights}} = \text{WeightParamsRead}(B) \cdot b_w$$
-  For MoE architectures (DeepSeek-V2), expected routed experts touched per step is modeled as:
-  $$E_{\text{touched}} = E \cdot \left(1 - \left(1 - \frac{k}{E}\right)^B\right)$$
-  Weight arithmetic intensity:
-  $$\text{AI}_{\text{weights}} = \frac{2 B}{b_w} \quad (\text{For BF16 } b_w=2, \text{AI}_{\text{weights}} = B)$$
+Each step is split into a linear group (weights, shared by the batch) and an attention group (KV, per sequence),
+each timed on its slowest roof (tensor cores, CUDA cores, HBM, SRAM):
 
-- **Attention Group (KV Cache)**:
-  $$\text{FLOPs}_{\text{attn}} = 4 \cdot H_q \cdot d \cdot S_{\text{read}} \quad (\text{absorbed-MLA: } 2 \cdot H_q \cdot (2 d_c + d_r) \cdot S_{\text{read}})$$
-  $$\text{AI}_{\text{attn}} = \frac{2g}{b_{\text{elem}}}$$
-  where $g = H_q / H_{kv}$ is the GQA group ratio and $b_{\text{elem}}$ is the effective bytes per cached scalar. Notice that **$\text{AI}_{\text{attn}}$ is completely independent of context length $S$ and batch size $B$**; it depends solely on head architecture and precision.
+```
+t = T_w + B·τ_kv + t_comm + t_fixed          tokens/s = B / t
+```
 
-### 2.2 Novelty Overheads (Gap 2)
-Unlike prior high-level models, our framework includes three physical overhead terms:
-1. **Metadata Overhead**: Per-group FP16 scale and zero-point ($4\text{ Bytes}$ per group):
-   $$\text{Bytes}_{\text{elem}} = \frac{\text{bits}}{8} + \frac{4}{G}$$
-   For INT4 with $G=32$, metadata adds $+25\%$ to stored and transferred KV bytes, matching Interface-Aware NVM findings (arXiv:2609.05764).
-2. **Dequantization on CUDA-Core Roof**: Dequantizing $q$ elements requires $c_{\text{deq}}$ FLOPs (unpack, cvt, FMA) executing on the FP32 CUDA cores:
-   $$\text{FLOPs}_{\text{CUDA}} = L \cdot e \cdot q_{\text{tokens}} \cdot c_{\text{deq}} + L \cdot H_q \cdot S \cdot c_{\text{softmax}}$$
-3. **Quest Page Indexing**: Dynamic page eviction requires reading FP16 min/max bounds for all $S$ tokens:
-   $$\text{IndexBytes} = \frac{S}{\text{PageSize}} \cdot 2 \cdot H_{kv} \cdot d \cdot 2\text{ Bytes}$$
+| Term | Meaning |
+|---|---|
+| `T_w` | time to read the weights |
+| `B·τ_kv` | time to read the KV cache: per sequence × batch |
+| `t_comm` | all-reduces between GPUs (tensor parallel) |
+| `t_fixed` | per-step launch overhead |
 
-### 2.3 Crossover Context ($S^*$)
-The context length at which KV cache memory traffic equals model weight traffic:
-$$S^* = \frac{\text{WeightParamsRead}(B) \cdot b_w}{B \cdot 2 L H_{kv} d b_{\text{elem}}}$$
-- Below $S^*$: The workload is weight-memory bound; compressing KV cache has limited throughput impact.
-- Above $S^*$: The workload is KV-memory bound; compressing KV cache accelerates throughput directly.
+Also modelled: MoE expert touch, MLA under tensor parallelism, dequantisation (6 FLOP/element) and softmax on CUDA
+cores, the Quest page index, a pinned-SRAM hit rate (hits ≤ pinned bytes) and the largest batch that fits
+(`B = min(8, B_max)`).
 
----
+**Area and energy** (published sources): SRAM 3.9 MB/mm² (263 mm² per GB), energy 0.10 + 0.02√C pJ/bit (CACTI);
+HBM3 stack 69 mm² (PHY + half the package); HBM3/3e 3.9/3.5 pJ/bit.
 
-## 3. Microarchitectural Parameters & Technology Node Sourcing
+**Design space.** SRAM 0–1024 MB (pinned to KV or weights) × 0–2 extra HBM stacks × KV precision (BF16, INT8,
+INT4/INT2 with G = 32/64/128) × eviction (none, StreamingLLM-4k, Quest-4k, Quest-16k), in three regimes:
+A = 8k, B = 128k, C = 512k (two GPUs). Models: LLaMA-3.1-8B, Qwen-2.5-7B, DeepSeek-V2-Lite, LLaMA-3-70B
+(8 GPUs). 14,976 designs; seconds on a laptop.
 
-All constants are sourced from hardware architecture whitepapers, JEDEC standards, and CACTI 7.0 models:
+**Quality gate.** ΔPPL ≤ 1% from a lookup table: the original table (`data/quality_table.csv`, model-agnostic)
+and our measurements (`data/quality_table_v2.csv`). A *strict* policy accepts only in-model, in-window rows
+within one octave of the query context.
 
-| Parameter | Sourced Value | Citation / Reference | Note |
+## 5. Closed-form laws
+
+| Law | Formula | Check |
+|---|---|---|
+| L1 SRAM ceiling | `S ≤ 1 / (1 − C·η_lin / (η_min·W))` | 0 of 31,680 SRAM rows exceed it; largest SRAM gain anywhere 1.18× (ceiling 1.33× for that row); 1 GB next to 15 GB of weights caps at ≈ 1.07× |
+| L2 Byte-Amdahl | `S = β / ((1−κ) + κβ/r)` | median error 0.07% over 3,168 rows, 98% within 1%; all outliers are CUDA-core-bound |
+| L3 Regime switch | compression beats +k of n stacks once `κ > κ_c = k / ((n+k)(1−1/r))`; `S_sw = S*_t·κ_c/(1−κ_c)` | INT4 g64 vs +2 stacks: κ_c = 0.40, switch at 9.7k tokens vs 9.6k from the engine; median error 0.4% (max 4.4%) over 128 cases |
+
+κ = KV share of step time, r = KV-byte reduction, β = batch growth. Figures:
+[L1](figures/fig_laws_sram.pdf), [L2](figures/fig_laws_amdahl.pdf), [L3](figures/fig_laws_switch.pdf).
+
+## 6. Validation
+
+**NVIDIA H100**
+
+| Check | Points | Error |
+|---|---|---|
+| HBM bytes per step vs Nsight Compute | 18 | 3.3% MAPE (1.2% with a 0.86 GB/step overhead term) — [fig](figures/fig_val_hbm.pdf) |
+| Decode time, held out | 29 | 12.9% (one efficiency, η = 0.60); 11.5% split (0.76 linear / 0.42 attention) — [fig](figures/fig_val_tpot.pdf) |
+| KV-quantisation speedup vs vLLM (1.27–2.05×) | 7 pairs | **3.0%** — [fig](figures/fig_comp_validation.pdf) |
+| FLOPs, weight and KV bytes vs LLM-Viewer equations | dense models | within 0.07% |
+
+**Apple M5** (153 GB/s; Qwen2.5-0.5B/1.5B/3B, SmolLM2-1.7B, TinyLlama-1.1B; S = 512–64k, B = 1–8; 104 points).
+Errors are leave-one-model-out ([fig](figures/fig_m5_tpot.pdf)):
+
+| Tier | Calibration | Params | MAPE |
 |---|---|---|---|
-| **SRAM Density** | $3.90\text{ MB/mm}^2$ | TSMC N5 / N4 ISSCC 2020 ($0.021\ \mu\text{m}^2$ 6T bitcell) | Includes periphery, decoders, routing |
-| **SRAM Dynamic Energy** | $0.10 + 0.02\sqrt{C_{\text{MB}}}\text{ pJ/bit}$ | CACTI 7.0 at 5nm | Wire H-tree growth with capacity |
-| **SRAM Leakage** | $25.0\text{ mW/MB}$ | CACTI 7.0 at $85^\circ\text{C}$ | Static dissipation |
-| **HBM3 PHY Area** | $14.0\text{ mm}^2\text{ / stack}$ | Synopsys HBM3 PHY IP in TSMC N5 | 1024-bit interface on compute die |
-| **HBM Package Overhead** | $110.0\text{ mm}^2\text{ / stack}$ | TSMC CoWoS / Hot Chips 34 (H100) | Package / interposer substrate area |
-| **Package Cost Weight** | $0.50$ | Packaging vs leading-edge silicon ratio | $1\text{ mm}^2$ package counts as $0.5\text{ mm}^2$ die |
-| **HBM3 I/O Energy** | $3.90\text{ pJ/bit}$ | JEDEC JESD238 standard | $6.4\text{ Gbps}$ signaling |
-| **HBM3e I/O Energy** | $3.50\text{ pJ/bit}$ | SK Hynix / Hot Chips 35 | $9.6\text{ Gbps}$ signaling |
-| **H100 SXM5** | $989\text{ TFLOP/s}, 3.35\text{ TB/s}$ | NVIDIA Hopper Architecture Whitepaper | $5\times\text{HBM3}$ stacks, $50\text{MB L2}$ |
-| **B200** | $2250\text{ TFLOP/s}, 8.0\text{ TB/s}$ | NVIDIA Blackwell Whitepaper | $8\times\text{HBM3e}$ stacks, $128\text{MB L2}$ |
+| T0 | datasheet roofline | 0 | 35.9% |
+| T1 | micro-benchmark efficiencies + per-layer overhead | 1 | 11.1% |
+| T2 | one efficiency + overhead | 2 | 15.4% |
+| T3 | split efficiencies + overhead | 3 | 12.1% |
+| T1s | per-shape attention micro-benchmark + overhead | 1 | **4.6%** |
 
----
+- Decode time is linear in context (median R² = 0.9996); attention reaches only 36–80% of peak bandwidth,
+  depending on head shape, and a short micro-benchmark predicts it ([fig](figures/fig_m5_decomp.pdf)).
+- `[B,1,H]` activations re-read weights per sequence: 3.7× slower at batch 8 ([fig](figures/fig_m5_layout.pdf)).
+- The crossover S* is predicted within 7.4% (median).
 
-## 4. Empirical Model Validation & Calibration Results
+**Sparse-attention kernels.** Our Quest-style kernels (40 points, 1k/4k budgets, S up to 64k) are up to 3.4×
+faster than dense decode. Decode time is predicted within 9.6%, and within **6.1%** when gathered pages are
+charged at the measured gather bandwidth. The speedup ratio is off by 17%: page gathers are the main remaining
+model error ([fig](figures/fig_m5_quest.pdf)).
 
-### 4.1 Validation Against Real Hardware Profiles
-Using real execution profiles from HuggingFace, vLLM, and NVIDIA Nsight Compute across 29 hardware-model configurations:
+## 7. Measured quality
 
-1. **HBM Traffic Validation (Nsight Compute Profiling)**:
-   - Measured vs predicted HBM gigabytes transferred per decode step.
-   - **Result**: **$\text{MAPE} = 3.3\%$** across LLaMA-3.1-8B, Qwen-2.5-7B, and LLaMA-2-7B.
+Five settings (Qwen2.5-0.5B/1.5B and SmolLM2-1.7B on PG-19 at 4k; Qwen2.5-1.5B and TinyLlama-1.1B on WikiText-2
+at 2k), 60 rows, KV fake-quantised inside attention, paired bootstrap 95% CIs. PASS if the upper bound ≤ 1%,
+FAIL if the lower bound > 1%, else UNRESOLVED ([fig](figures/fig_quality_v2.pdf)).
 
-2. **Decode Latency (TPOT) & Roof-Attainment Error**:
-   - Calibration parameters fitted on train split: $\text{bw\_eff} = 0.604$, $t_{\text{fixed}} \approx 0.0\ \mu\text{s}$.
-   - Uncalibrated ideal roofline MAPE: $39.1\%$ (ideal roofline over-predicts raw speed by assuming 100% memory bus efficiency).
-   - **Calibrated Held-Out MAPE**: **$12.9\%$** (meeting and beating the deck's $\le 15\%$ target).
-   - Calibrated In-Sample MAPE: **$13.4\%$**.
+| KV setting | ΔPPL | PASS / UNRESOLVED / FAIL |
+|---|---|---|
+| INT8, G = 64 or 128 | −0.01 to +0.11% | 5 / 0 / 0 |
+| INT4, G = 64 | +0.70 to +1.77% | 1 / 2 / 2 |
+| INT4, G = 128 | +1.1 to +2.5% | mostly FAIL |
+| StreamingLLM-1k | +1.5 to +3.5% | 0 / 1 / 4 |
+| Quest-1k | +0.3 to +17% (wide CI) | 3 / 2 / 0 |
+| INT8 + Quest-1k | | 2 / 2 / 0 |
+| FP8 (per-tensor) | +0.3% (TinyLlama) to +98% (Qwen) | fails on Qwen |
 
+INT8 is safe everywhere; INT4 is borderline and must be checked per model; per-tensor FP8 fails on Qwen's
+outlier channels. Quest-16k at 128k is not measured.
+
+## 8. Design-space results
+
+At B = 8 the 8k regime is weight-dominated (KV 10–36% of bytes) and 128k is KV-dominated (65–79%)
+([fig](figures/fig_crossover.pdf)).
+
+**Headline options, LLaMA-3.1-8B on H100** (512k on two GPUs; Quest-16k at 128k/512k; `results/report/headline_configs.csv`):
+
+| Context | Option | B | Speedup | +mm² | Quality |
+|---|---|---|---|---|---|
+| 8k | +1 GB SRAM | 8 | 1.05× | 263 | – |
+| | +2 HBM stacks | 8 | 1.40× | 138 | – |
+| | INT8 KV, +2 stacks | 8 | 1.71× | 138 | safe |
+| | INT4 g64 KV, +2 stacks | 8 | 1.89× | 138 | borderline |
+| 128k | +1 GB SRAM | 3 | 1.02× | 263 | – |
+| | +2 HBM stacks | 4 | 1.48× | 138 | – |
+| | INT8 KV + Quest-16k | 6 | **4.77×** | 0 | safe* |
+| | INT4 g64 KV + Quest-16k | 8 | **6.23×** | 0 | borderline* |
+| | INT8 KV + Quest-16k, +2 stacks | 8 | 7.71× | 138 | safe* |
+| | INT4 g64 KV + Quest-16k, +2 stacks | 8 | 8.72× | 138 | borderline* |
+| 512k | +1 GB SRAM | 1 | 1.02× | 263 | – |
+| | +2 HBM stacks | 2 | 1.54× | 138 | – |
+| | INT8 KV + Quest-16k | 3 | 7.87× | 0 | safe* |
+| | INT4 g64 KV + Quest-16k | 6 | 11.15× | 0 | borderline* |
+| | INT8 KV + Quest-16k, +2 stacks | 5 | **13.62×** | 138 | safe* |
+| | INT4 g64 KV + Quest-16k, +2 stacks | 8 | **16.96×** | 138 | borderline* |
+
+\* Quest-16k quality at this context is not measured. Best per lever family: [fig](figures/fig_family_speedup.pdf).
+
+- **8k (weights dominate, 64% of bytes):** one HBM stack gives 2.9·10⁻³ speedup per mm², 17× more than SRAM.
+- **128k (KV dominates, 77%; BF16 fits B = 3):** compression removes both walls at zero area; then weights are the
+  wall again and +2 stacks lift the gain to 7.7–8.7×.
+- **512k (capacity is the wall; one sequence needs 68.7 GB):** compress, then add HBM; hardware alone peaks at 1.54×.
+
+**Worked example (128k, one H100).** BF16: 3 sequences fit; a step reads 15.0 GB of weights + 51.5 GB of KV for 3
+tokens = **22.2 GB per token** (91 tokens/s). INT4 g64 + Quest-16k: 11 fit, the sweep runs 8; a step reads
+15.0 GB of weights + 4.9 GB of KV + 8.6 GB of page index for 8 tokens = **3.6 GB per token** (567 tokens/s):
+6.2×. In L2 terms κ = 0.77, r = 10.2, β = 8/3. The page index is now the largest KV-side stream.
+
+**Iso-area and other models.** Co-design wins at every area budget, and the first 69 mm² should buy an HBM stack
+([fig](figures/fig_iso_area.pdf)). Compression > HBM ≫ SRAM at long context holds on all four models, with
+smaller gains at 128k for models that are not capacity-limited: 3.8× (Qwen-2.5-7B), 2.7× (DeepSeek-V2-Lite),
+2.6× (LLaMA-3-70B) ([fig](figures/fig_cross_model.pdf)).
+
+**Mechanisms**
+
+- *SRAM after eviction:* 0.5–1 GB can hold the whole KV working set, but the step becomes weight-bound: +1–4%.
+- *CUDA-core ceiling:* attention becomes CUDA-bound only when dequantisation exceeds ≈ 11.2 FLOP/element (INT4
+  g64, H100); standard kernels (6) stay memory-bound.
+- *Speedup decomposition:* 6.22 = 3.31 (fixed batch) × 1.88 (batch growth) at 128k; batch growth is 35% of the
+  log-gain at 128k and 30–50% at 512k.
+- *Co-design:* the (speedup, area, energy) Pareto hypervolume of combined designs is 33–184% larger than
+  hardware-only and compression-only fronts together (three models, three regimes).
+
+## 9. Sensitivity and robustness
+
+No cost or behaviour constant changes the zero-area winner in any regime, and SRAM on the BF16 baseline never
+exceeds 1.08× under any perturbation. The drivers move magnitudes ([fig](figures/fig_sensitivity.pdf)):
+
+| Driver | 8k | 128k | 512k |
+|---|---|---|---|
+| Default | 1.36× | 6.23× | 11.15× |
+| Gate 0.5% | 1.36× | 2.70× | 2.14× |
+| Quality deltas ×1.5 | 1.36× | 6.23× | 2.14× |
+| Strict evidence | 1.36× | 6.23× | 1.00× |
+| Batch cap 4 / 16 | 1.19 / 1.63× | 4.08 / 7.27× | 9.47 / 11.15× |
+| Split calibration | 1.58× | 7.31× | 12.08× |
+
+Under strict evidence the other three models fall back to hardware only ([fig](figures/fig_strict.pdf)).
+Uncapped, INT4 + Quest fits B = 11 at 128k and reaches 7.26× ([fig](figures/fig_batch_cap.pdf)). Correcting the
+SRAM hit-rate model (hits ≤ pinned bytes) left every ranking unchanged.
+
+## 10. Discussion and limitations
+
+**Takeaways**
+
+1. The best option depends on context; L3 gives the switch point (≈ 10k tokens at batch 8): buy bandwidth below
+   it, compress above it.
+2. SRAM is the least area-efficient lever: ≤ 1.05× for 263 mm², 17–66× less speedup per mm² than an HBM stack.
+3. Compression gains are partly capacity gains; once KV shrinks, weights are the wall and HBM regains value.
+4. INT8 is the safe default; INT4 needs per-model checks.
+5. Rankings are robust; magnitudes depend on model, gate, batch cap and quality evidence.
+
+**Limitations**
+
+- Analytical, not cycle-accurate; page-gather cost is not charged in the sweep (17% Quest speedup-ratio error).
+- Quality measured on ≤ 3B models at 2–4k tokens; 128k/512k quality (and Quest-16k) is extrapolated.
+- H100 data audited, not re-measured (`data/DATA_AUDIT.md`): energy figures are model-only; the original quality
+  table is model-agnostic and partly beyond native context.
+- Area and energy constants from the literature; SRAM bandwidth held fixed with capacity (favours SRAM).
+- A Colab T4 run used emulated BF16 and was discarded; the notebook now uses FP16 on pre-Ampere GPUs.
+- Decode only; prefill is out of scope.
+
+## 11. Conclusion
+
+For LLaMA-3.1-8B on H100: add HBM at 8k (1.7–1.9×), compress at 128k (4.8–6.2×, no added area), compress then
+add HBM at 512k (14–17×), and do not add SRAM. Three closed forms explain why: SRAM is capped by the bytes it
+holds, compression is Amdahl's law over bytes, and compression overtakes HBM at a computable context length.
+Next steps: long-context quality on larger models, charging page gathers, and validation on more GPUs.
+
+## Reproduction
+
+```bash
+pip install -r requirements.txt && python -m pytest -q tests
+python scripts/audit_data.py
+python scripts/validate.py --hbm data/hbm_bytes.csv --fit-hbm-overhead
+python scripts/validate.py --meas data/measurements.csv --fit --fit-split --holdout 4
+python scripts/run_dse.py --model llama3.1-8b --hw h100 --quality-csv data/quality_table.csv --calib data/calib.json
+python scripts/sensitivity.py
+python analysis/report_analysis.py && python analysis/closed_form.py && python analysis/headline_table.py
+python analysis/m5_validation.py && python analysis/quality_v2.py
+python analysis/cuda_ceiling_study.py && python analysis/frontier_schemes.py
+python analysis/sram_budget_sweep.py && python analysis/hypervolume_and_validation.py
 ```
-HBM Bytes per Step MAPE: 3.3%
-Held-out TPOT Prediction MAPE: 12.9% (Deck Target: <= 15.0%)
-```
 
----
-
-## 5. Design-Space Exploration (DSE) Findings Across Three Regimes
-
-We executed complete grid sweeps ($>1,100$ configurations per regime) on H100 with a strict quality gate ($\le 1.0\%$ PPL increase) based on empirical measurements (`data/quality_table.csv`).
-
-### Summary of Regime Archetypes
-
-```
-Regime A (Short/Medium: 8k)  --> Weight-Dominated (KV is 12-36% of HBM bytes)
-Regime B (Long: 128k)        --> KV-Dominated (KV is 70-82% of HBM bytes)
-Regime C (Ultra-Long: 512k+) --> Capacity-Bound (Feasibility requires compression)
-```
-
----
-
-### Regime A: Short / Medium Context ($S = 8,192\text{ tokens}, B \le 8$)
-
-- **Workload Status**: Baseline at $B=8$ reads $15.0\text{ GB}$ of weights vs $8.6\text{ GB}$ of KV cache on LLaMA-3.1-8B ($3.8\text{ GB}$ on Qwen-2.5-7B; KV is $36\%$ of traffic on 8B, $12\%$ on 70B). $S^* \approx 14,313$ tokens.
-- **Single-Knob Comparison**:
-  - **SRAM (+1024 MB)**: Speedup $1.05\times$ for $263\text{ mm}^2$ area cost. Because weights must still stream from HBM and full KV working set exceeds SRAM capacity, SRAM alone provides negligible improvement ($0.0002\text{ speedup/mm}^2$).
-  - **HBM (+1 stack)**: Speedup $1.20\times$ for $69\text{ mm}^2$ ($+20\%$ bandwidth).
-  - **HBM (+2 stacks)**: Speedup $1.40\times$ for $138\text{ mm}^2$ ($+40\%$ bandwidth).
-  - **Compression (FP8 / INT4 g64 / StreamingLLM)**: Speedup $1.22\times$ (FP8 measured, $<0.1\%$ PPL) to $1.35\times$ (INT4 g64 measured, $0.25\%$ PPL), and $1.37\times$ (FP8 + StreamingLLM-4096) at $0\text{ mm}^2$.
-- **Iso-Area Winner**:
-  - At $0\text{ mm}^2$: FP8 alone gives $1.22\times$ (or INT4 g64 gives $1.35\times$ at $0.25\%$ PPL).
-  - At $138\text{ mm}^2$: $+2$ HBM stacks + FP8 KV gives $1.71\times$ speedup ($1.89\times$ with INT4 g64, and $1.92\times$ with FP8 + Streaming-4096).
-
----
-
-### Regime B: Long Context ($S = 131,072\text{ tokens}, B \le 8$)
-
-- **Workload Status**: Baseline on 8B is strongly KV-bound ($77\%$ of HBM bytes). Physical capacity limits baseline batch size to $B=3$ ($55\text{ GB}$ usable HBM room / $17.2\text{ GB}$ per sequence).
-- **Single-Knob Comparison**:
-  - **SRAM (+1024 MB)**: Full KV cache is $\sim 51.6\text{ GB}$. A $1\text{ GB}$ SRAM cache captures $<2\%$ of KV accesses. Speedup is $<1.02\times$ unless access skew $\theta \le 0.5$.
-  - **HBM (+2 stacks)**: Adds bandwidth and capacity, allowing batch size to grow $3 \to 4$. Speedup is $1.48\times$.
-  - **Compression (INT4 g64 + Quest 16k)**: Compresses KV by $3.56\times$. This achieves a dual benefit:
-    1. Reduces attention memory read time by $3.2\times$.
-    2. Frees memory capacity, allowing batch size to scale from **$B=3$ to the maximum cap $B=8$**.
-    - **Throughput Speedup**: **$6.23\times$ speedup at $0\text{ mm}^2$ added area**, with only $+0.66\%$ quality delta (passes the 1% gate).
-- **Iso-Area Winner**:
-  - At $0\text{ mm}^2$: INT4 g64 + Quest ($6.23\times$).
-  - At $138\text{ mm}^2$: $+2$ HBM stacks + INT4 g64 ($8.72\times$).
-
----
-
-### Regime C: Ultra-Long Context ($S = 524,288\text{ tokens}, B \le 8$, 2 GPUs)
-
-- **Workload Status**: A single 512k sequence in BF16 requires **$68.7\text{ GB}$ of KV cache**, making it completely **infeasible** on a single H100 80GB GPU. On a 2-chip tensor-parallel system, baseline fits only at $B=1$ ($48\text{ tok/s}$).
-- **Single-Knob Comparison**:
-  - Hardware scaling without compression: Increasing HBM stacks from 5 to 7 on 2 chips allows batch size to reach $B=2$, yielding $1.54\times$ speedup.
-  - **Compression (INT4 g64 + Quest 16k)**: Reduces KV footprint from $68.7\text{ GB}$ to $19.3\text{ GB}$ per sequence. Feasible batch size expands from **$B=1$ to $B=6$**.
-  - **Throughput Speedup**: **$11.15\times$ speedup at $0\text{ mm}^2$** with $+0.89\%$ quality degradation.
-  - Combined with $+2$ HBM stacks: **$16.96\times$ speedup** ($B=8$).
-
----
-
-## 6. Sensitivity & Robustness Analysis
-
-To address epistemic uncertainty regarding assumed cost constants, we tested 11 parametric perturbations ($\pm 30\%$ to $\pm 50\%$ in SRAM density, SRAM energy, interposer package weighting, HBM pJ/bit, $\theta$ skew, $\rho$ prefix sharing, and dequantization FLOPs).
-
-### Key Invariant Takeaways:
-1. **Regime A**: Weight dominance makes HBM bandwidth the robust hardware scaling winner.
-2. **Regime B**: INT4 quantization (with grouping $G=64$) is an **invariant $0\text{ mm}^2$ winner** across all technology assumptions.
-3. **Regime C**: Compression is an absolute prerequisite for feasibility.
-4. **SRAM Scaling Failure**: Extra SRAM ($128\text{MB}-1024\text{MB}$) achieves $<5\%$ speedup on the full KV cache in all regimes unless paired with token eviction.
-
----
-
-## 7. Concrete Memory-Hierarchy Recommendations
-
-Based on multi-objective Pareto analysis (maximizing throughput, minimizing area, minimizing energy/token, constrained by quality loss $\le 1.0\%$):
-
-| Context Regime | Recommended Hierarchy Configuration | Achieved Speedup | Area Added ($\text{mm}^2$) | Energy Delta ($\Delta\text{mJ/token}$) | Accuracy Loss | Rationale |
-|---|---|---|---|---|---|---|
-| **Regime A**<br>*(Short: $\le 8\text{k}$)* | **Baseline SRAM + 6 HBM Stacks (H200-style) + FP8 KV** | **$1.65\times - 1.92\times$** | $69 - 138\text{ mm}^2$ | $-32\%$ | $<0.1\%$ | Weight-dominated ($S < S^*$). Extra HBM bandwidth directly accelerates weight streaming. SRAM scaling provides negligible ROI. |
-| **Regime B**<br>*(Long: $128\text{k}$)* | **INT4 g64 KV + Quest 16k Eviction + Baseline HBM** | **$6.23\times$** | **$0\text{ mm}^2$** | **$-68\%$** | $+0.66\%$ | KV-dominated ($S \gg S^*$). Compressing KV shifts the bottleneck, quadruples effective batch size, and slashes memory traffic by $72\%$. |
-| **Regime C**<br>*(Ultra-Long: $512\text{k}+$)* | **INT4 g64 KV + Quest Eviction + 2-GPU TP / 6 HBM Stacks** | **$11.1\times - 17.0\times$** | $0 - 138\text{ mm}^2$ | **$-78\%$** | $+0.89\%$ | Capacity-bound. Compression is non-negotiable for feasibility; allows batch concurrency to scale from $B=1$ to $B=6-8$. |
-
----
-
-## 8. Verified Codebase Artifacts & Deliverables Checklist
-
-- [x] **Deliverable 1: Parameterised Roofline Tool & Library**: Complete pure-Python package `kvroofline/` with verified models, multi-chip TP, overhead terms, and layerwise breakdown.
-- [x] **Deliverable 2: Design Space Exploration Results**: Sweeps, Pareto CSVs, and visualization figures saved in `results/llama3.1-8b_h100/`, `results/llama3-70b_h100/`, `results/deepseek-v2-lite_h100/`, `results/qwen2.5-7b_h100/`, and `results/llama3.1-8b_rtx4090/`.
-- [x] **Deliverable 3: Hierarchy Recommendations**: Fully documented in Section 7 of this report and individual `RECOMMENDATIONS.md` files.
-- [x] **Validation & Calibration**: Empirical calibration with $3.3\%$ HBM bytes error and $12.9\%$ held-out TPOT error.
-- [x] **Layer-wise Analysis**: Fully reproducing LLM-Viewer (arXiv:2402.16363) via `scripts/layerwise_analysis.py`.
-- [x] **Robustness Analysis**: Parametric sensitivity suite implemented via `scripts/sensitivity.py`.
-- [x] **Test Suite**: 26 unit tests passing cleanly in `tests/test_engine.py`.
+The README lists the full set of commands, including the measurement scripts.

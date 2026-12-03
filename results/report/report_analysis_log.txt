@@ -1,0 +1,167 @@
+{
+  "hbm_mape": 3.320135201120908,
+  "hbm_mean_signed_err": -3.2158642635519694,
+  "hbm_n_underpredicted": 16,
+  "hbm_n": 18,
+  "hbm_overhead_gb": 0.8579108800000004,
+  "hbm_mape_corrected_loo": 1.1811182694459736,
+  "hbm_mean_signed_corrected_loo": 0.40885043816247457,
+  "tpot_mape_ideal_all": 39.12386272255172,
+  "tpot_mape_ideal_heldout": 40.73799058499924,
+  "tpot_mape_global_all": 13.244387457952428,
+  "tpot_mape_global_heldout": 12.909986133981674,
+  "tpot_mape_split_all": 9.082089340968821,
+  "tpot_mape_split_heldout": 11.50241659625352,
+  "split_eff_lin": 0.7595795078812426,
+  "split_eff_attn": 0.42113355702746863,
+  "achieved_bw_tbs_min": 1.5884615384615386,
+  "achieved_bw_tbs_max": 2.6878048780487807,
+  "global_resid_corr_logS": -0.942992818769885,
+  "global_err_S_le_8k": 21.595253821018368,
+  "global_err_S_131k": -18.389067192337613,
+  "split_err_S_le_8k": 13.581374398711292,
+  "split_err_S_131k": -7.255716455408641,
+  "energy_implied_w_if_mJ_range": [
+    0.6829268292682927,
+    1.4418604651162792
+  ],
+  "energy_implied_w_if_J_range_1chip": [
+    682.9268292682927,
+    736.8421052631578
+  ],
+  "model_energy_mj_range": [
+    353.1590688924625,
+    6641.255324404441
+  ],
+  "comp_speedup_mape_ideal": 2.9852339681355975,
+  "comp_speedup_mape_global": 2.985233968143421,
+  "comp_speedup_mape_split": 10.834210316127944,
+  "regB_maxB_bf16": 3,
+  "regB_maxB_int4quest": 11,
+  "regB_fixedB3_speedup_int4quest": 3.3132704485490785
+}
+            regime         family                                                              config  B    speedup    area_mm2  energy_mj_tok  energy_delta_pct    tpot_ms  quality_pct  quality_measured       bound
+0   A_short_medium           SRAM                                             +1024 MB SRAM (pins KV)  8   1.045433  262.564103     271.761290         10.608439  11.142479         0.00              True  linear:hbm
+1   A_short_medium            HBM                                                        +2 HBM stack  8   1.400000  138.000000     203.704138        -17.091221   8.320509         0.00              True  linear:hbm
+2   A_short_medium           COMP                                              KV8+R128+streaming4096  8   1.370930    0.000000     182.623760        -25.671058   8.496944         0.96             False  linear:hbm
+3   A_short_medium       SRAM+HBM                               +1024 MB SRAM (pins KV), +2 HBM stack  8   1.463606  400.564103     221.406240         -9.886362   7.958913         0.00              True  linear:hbm
+4   A_short_medium      SRAM+COMP                     +1024 MB SRAM (pins KV), KV8+R128+streaming4096  8   1.457782  262.564103     198.602686        -19.167542   7.990710         0.96             False  linear:hbm
+5   A_short_medium       HBM+COMP                                +2 HBM stack, KV8+R128+streaming4096  8   1.919302  138.000000     151.993038        -38.137942   6.069245         0.96             False  linear:hbm
+6   A_short_medium  SRAM+HBM+COMP       +1024 MB SRAM (pins KV), +2 HBM stack, KV8+R128+streaming4096  8   2.040895  400.564103     162.491097        -33.865170   5.707650         0.96             False  linear:hbm
+7           B_long           SRAM                                             +1024 MB SRAM (pins KV)  3   1.015636  262.564103    2079.068364         13.711106  32.375122         0.00              True    attn:hbm
+8           B_long            HBM                                                        +2 HBM stack  4   1.483483  138.000000    1428.883484        -21.849650  29.553291         0.00              True    attn:hbm
+9           B_long           COMP                                              KV4g64+R128+quest16384  8   6.225269    0.000000     306.811952        -83.219442  14.085112         0.66              True  linear:hbm
+10          B_long       SRAM+HBM                               +1024 MB SRAM (pins KV), +2 HBM stack  4   1.501859  400.564103    1600.177496        -12.481015  29.191696         0.00              True    attn:hbm
+11          B_long      SRAM+COMP                +1024 MB SRAM (pins weights), KV4g64+R128+quest16384  8   6.457353  262.564103     340.673017        -81.367469  13.578879         0.66              True  linear:hbm
+12          B_long       HBM+COMP                                +2 HBM stack, KV4g64+R128+quest16384  8   8.715377  138.000000     256.036380        -85.996526  10.060794         0.66              True  linear:hbm
+13          B_long  SRAM+HBM+COMP  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384  8   9.040294  400.564103     279.307396        -84.723757   9.699199         0.66              True  linear:hbm
+14    C_ultra_long           SRAM                                        +1024 MB SRAM (pins weights)  1   1.024703  262.564103    7850.590392         12.879898  20.492869         0.00              True    attn:hbm
+15    C_ultra_long            HBM                                                        +2 HBM stack  2   1.542609  138.000000    5230.648174        -24.791003  27.225433         0.00              True    attn:hbm
+16    C_ultra_long           COMP                                              KV4g64+R128+quest16384  6  11.147740    0.000000     629.155782        -90.953669  11.302256         0.89              True    attn:hbm
+17    C_ultra_long       SRAM+HBM                               +1024 MB SRAM (pins KV), +2 HBM stack  2   1.563373  400.564103    5856.231044        -15.796045  26.863837         0.00              True    attn:hbm
+18    C_ultra_long      SRAM+COMP                +1024 MB SRAM (pins weights), KV4g64+R128+quest16384  6  11.670466  262.564103     695.704916        -89.996791  10.796023         0.89              True    attn:hbm
+19    C_ultra_long       HBM+COMP                                +2 HBM stack, KV4g64+R128+quest16384  8  16.963799  138.000000     479.358259        -93.107536   9.903018         0.89              True    attn:hbm
+20    C_ultra_long  SRAM+HBM+COMP  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384  8  17.606683  400.564103     524.890526        -92.452849   9.541423         0.89              True    attn:hbm
+            regime  budget_mm2  best_speedup                                                         best_config  best_speedup_measured_q                                              best_config_measured_q
+0   A_short_medium           0      1.370930                                              KV8+R128+streaming4096                 1.357841                                                        KV4g128+R128
+1   A_short_medium          69      1.645116                                +1 HBM stack, KV8+R128+streaming4096                 1.629409                                          +1 HBM stack, KV4g128+R128
+2   A_short_medium         138      1.919302                                +2 HBM stack, KV8+R128+streaming4096                 1.900977                                          +2 HBM stack, KV4g128+R128
+3   A_short_medium         263      1.948321        +256 MB SRAM (pins KV), +2 HBM stack, KV8+R128+streaming4096                 1.929441                  +256 MB SRAM (pins KV), +2 HBM stack, KV4g128+R128
+4   A_short_medium         401      2.040895       +1024 MB SRAM (pins KV), +2 HBM stack, KV8+R128+streaming4096                 2.020188                 +1024 MB SRAM (pins KV), +2 HBM stack, KV4g128+R128
+5           B_long           0      6.225269                                              KV4g64+R128+quest16384                 6.225269                                              KV4g64+R128+quest16384
+6           B_long          69      7.470323                                +1 HBM stack, KV4g64+R128+quest16384                 7.470323                                +1 HBM stack, KV4g64+R128+quest16384
+7           B_long         138      8.715377                                +2 HBM stack, KV4g64+R128+quest16384                 8.715377                                +2 HBM stack, KV4g64+R128+quest16384
+8           B_long         263      8.794397   +256 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384                 8.794397   +256 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384
+9           B_long         401      9.040294  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384                 9.040294  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384
+10    C_ultra_long           0     11.147740                                              KV4g64+R128+quest16384                11.147740                                              KV4g64+R128+quest16384
+11    C_ultra_long          69     14.609805                                +1 HBM stack, KV4g64+R128+quest16384                14.609805                                +1 HBM stack, KV4g64+R128+quest16384
+12    C_ultra_long         138     16.963799                                +2 HBM stack, KV4g64+R128+quest16384                16.963799                                +2 HBM stack, KV4g64+R128+quest16384
+13    C_ultra_long         263     17.120078   +256 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384                17.120078   +256 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384
+14    C_ultra_long         401     17.606683  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384                17.606683  +1024 MB SRAM (pins weights), +2 HBM stack, KV4g64+R128+quest16384
+           regime             winner_0mm2  speedup_global       winner_0mm2_split  speedup_split                   winner_138mm2_split  speedup_138_split
+0  A_short_medium  KV8+R128+streaming4096        1.370930  KV8+R128+streaming4096       1.607189  +2 HBM stack, KV8+R128+streaming4096           2.250065
+1          B_long  KV4g64+R128+quest16384        6.225269  KV4g64+R128+quest16384       7.311188  +2 HBM stack, KV4g64+R128+quest16384          10.235663
+2    C_ultra_long  KV4g64+R128+quest16384       11.147740  KV4g64+R128+quest16384      12.082769  +2 HBM stack, KV4g64+R128+quest16384          17.846751
+               model          regime  base_B  base_tok_s  base_bound  kv_share      s_star  best_sram  best_hbm  best_comp  best_0mm2  best_138mm2
+0        llama3.1-8b  A_short_medium       8     686.771  linear:hbm     0.363   14314.010      1.045     1.400      1.371      1.371        1.919
+1        llama3.1-8b          B_long       3      91.237    attn:hbm     0.774   38170.692      1.016     1.483      6.225      6.225        8.715
+2        llama3.1-8b    C_ultra_long       1      47.621    attn:hbm     0.821  114512.076      1.025     1.543     11.148     11.148       16.964
+3         qwen2.5-7b  A_short_medium       8     905.501  linear:hbm     0.208   30844.564      1.061     1.400      1.185      1.185        1.659
+4         qwen2.5-7b          B_long       7     212.202    attn:hbm     0.788   35250.930      1.016     1.438      3.808      3.808        5.406
+5         qwen2.5-7b    C_ultra_long       1      45.788    attn:hbm     0.680  246756.509      1.024     1.666      9.816      9.816       15.807
+6   deepseek-v2-lite  A_short_medium       8     813.864  linear:hbm     0.101   71864.055      1.054     1.400      1.082      1.082        1.515
+7   deepseek-v2-lite          B_long       8     320.696    attn:hbm     0.646   71864.055      1.021     1.400      2.675      2.675        3.745
+8   deepseek-v2-lite    C_ultra_long       2     101.359    attn:hbm     0.816  117925.374      1.026     1.456      8.396      8.396       11.755
+9         llama3-70b  A_short_medium       8     751.338  linear:hbm     0.120   53061.925      1.068     1.355      1.093      1.093        1.477
+10        llama3-70b          B_long       8     265.931    attn:hbm     0.706   53061.925      1.099     1.384      2.628      2.628        3.569
+11        llama3-70b    C_ultra_long       2      66.618    attn:hbm     0.706  212247.702      1.099     1.544      7.735      7.735       10.588
+         model       S  B      kv  meas_speedup  pred_ideal  pred_global  pred_split
+0  llama3.1-8b   16384  4     KV8         1.266       1.223        1.223       1.341
+1  llama3.1-8b   32768  4     KV8         1.390       1.365        1.365       1.509
+2  llama3.1-8b   65536  2     KV8         1.351       1.365        1.365       1.509
+3  llama3.1-8b  131072  2     KV8         1.552       1.534        1.534       1.675
+4  llama3.1-8b   32768  4  KV4g64         1.772       1.624        1.624       1.941
+5  llama3.1-8b   65536  2  KV4g64         1.668       1.624        1.624       1.941
+6  llama3.1-8b  131072  2  KV4g64         2.053       2.002        2.002       2.376
+    cap  BF16_B  BF16_speedup  BF16_tpot  KV8_B  KV8_speedup  KV8_tpot  KV4g64+Quest16k_B  KV4g64+Quest16k_speedup  KV4g64+Quest16k_tpot
+0     1       1          0.69      15.89      1         0.94     11.65                  1                     1.33                  8.25
+1     2       2          0.90      24.39      2         1.38     15.90                  2                     2.41                  9.09
+2     3       3          1.00      32.88      3         1.63     20.15                  3                     3.31                  9.92
+3     4       3          1.00      32.88      4         1.80     24.40                  4                     4.07                 10.76
+4     6       3          1.00      32.88      6         2.00     32.91                  6                     5.29                 12.43
+5     8       3          1.00      32.88      6         2.00     32.91                  8                     6.22                 14.10
+6    12       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+7    16       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+8    24       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+9    32       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+10   48       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+11   64       3          1.00      32.88      6         2.00     32.91                 11                     7.26                 16.61
+               model          regime   policy  budget_mm2    speedup                                config  B
+0        llama3.1-8b  A_short_medium  lenient           0   1.370930                KV8+R128+streaming4096  8
+1        llama3.1-8b  A_short_medium  lenient         138   1.919302  +2 HBM stack, KV8+R128+streaming4096  8
+2        llama3.1-8b  A_short_medium   strict           0   1.357841                          KV4g128+R128  8
+3        llama3.1-8b  A_short_medium   strict         138   1.900977            +2 HBM stack, KV4g128+R128  8
+4        llama3.1-8b          B_long  lenient           0   6.225269                KV4g64+R128+quest16384  8
+5        llama3.1-8b          B_long  lenient         138   8.715377  +2 HBM stack, KV4g64+R128+quest16384  8
+6        llama3.1-8b          B_long   strict           0   6.225269                KV4g64+R128+quest16384  8
+7        llama3.1-8b          B_long   strict         138   8.715377  +2 HBM stack, KV4g64+R128+quest16384  8
+8        llama3.1-8b    C_ultra_long  lenient           0  11.147740                KV4g64+R128+quest16384  6
+9        llama3.1-8b    C_ultra_long  lenient         138  16.963799  +2 HBM stack, KV4g64+R128+quest16384  8
+10       llama3.1-8b    C_ultra_long   strict           0   1.000000                              baseline  1
+11       llama3.1-8b    C_ultra_long   strict         138   1.542609                          +2 HBM stack  2
+12        qwen2.5-7b  A_short_medium  lenient           0   1.184938                KV8+R128+streaming4096  8
+13        qwen2.5-7b  A_short_medium  lenient         138   1.658914  +2 HBM stack, KV8+R128+streaming4096  8
+14        qwen2.5-7b  A_short_medium   strict           0   1.000000                              baseline  8
+15        qwen2.5-7b  A_short_medium   strict         138   1.400000                          +2 HBM stack  8
+16        qwen2.5-7b          B_long  lenient           0   3.807751                KV4g64+R128+quest16384  8
+17        qwen2.5-7b          B_long  lenient         138   5.405642          +2 HBM stack, KV16+quest4096  8
+18        qwen2.5-7b          B_long   strict           0   1.000000                              baseline  7
+19        qwen2.5-7b          B_long   strict         138   1.438017                          +2 HBM stack  8
+20        qwen2.5-7b    C_ultra_long  lenient           0   9.815644                KV4g64+R128+quest16384  6
+21        qwen2.5-7b    C_ultra_long  lenient         138  15.807114  +2 HBM stack, KV4g64+R128+quest16384  8
+22        qwen2.5-7b    C_ultra_long   strict           0   1.000000                              baseline  1
+23        qwen2.5-7b    C_ultra_long   strict         138   1.666122                          +2 HBM stack  2
+24  deepseek-v2-lite  A_short_medium  lenient           0   1.082355                KV8+R128+streaming4096  8
+25  deepseek-v2-lite  A_short_medium  lenient         138   1.515298  +2 HBM stack, KV8+R128+streaming4096  8
+26  deepseek-v2-lite  A_short_medium   strict           0   1.000000                              baseline  8
+27  deepseek-v2-lite  A_short_medium   strict         138   1.400000                          +2 HBM stack  8
+28  deepseek-v2-lite          B_long  lenient           0   2.674916                        KV16+quest4096  8
+29  deepseek-v2-lite          B_long  lenient         138   3.744883          +2 HBM stack, KV16+quest4096  8
+30  deepseek-v2-lite          B_long   strict           0   1.000000                              baseline  8
+31  deepseek-v2-lite          B_long   strict         138   1.400000                          +2 HBM stack  8
+32  deepseek-v2-lite    C_ultra_long  lenient           0   8.396480                KV4g64+R128+quest16384  8
+33  deepseek-v2-lite    C_ultra_long  lenient         138  11.755072  +2 HBM stack, KV4g64+R128+quest16384  8
+34  deepseek-v2-lite    C_ultra_long   strict           0   1.000000                              baseline  2
+35  deepseek-v2-lite    C_ultra_long   strict         138   1.456049                          +2 HBM stack  4
+36        llama3-70b  A_short_medium  lenient           0   1.093195                KV8+R128+streaming4096  8
+37        llama3-70b  A_short_medium  lenient         138   1.477001  +2 HBM stack, KV8+R128+streaming4096  8
+38        llama3-70b  A_short_medium   strict           0   1.000000                              baseline  8
+39        llama3-70b  A_short_medium   strict         138   1.355679                          +2 HBM stack  8
+40        llama3-70b          B_long  lenient           0   2.627694                        KV16+quest4096  8
+41        llama3-70b          B_long  lenient         138   3.568848          +2 HBM stack, KV16+quest4096  8
+42        llama3-70b          B_long   strict           0   1.000000                              baseline  8
+43        llama3-70b          B_long   strict         138   1.384098                          +2 HBM stack  8
+44        llama3-70b    C_ultra_long  lenient           0   7.734532                KV4g64+R128+quest16384  8
+45        llama3-70b    C_ultra_long  lenient         138  10.587877  +2 HBM stack, KV4g64+R128+quest16384  8
+46        llama3-70b    C_ultra_long   strict           0   1.000000                              baseline  2
+47        llama3-70b    C_ultra_long   strict         138   1.546646                          +2 HBM stack  3

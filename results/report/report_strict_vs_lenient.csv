@@ -1,0 +1,49 @@
+model,regime,policy,budget_mm2,speedup,config,B
+llama3.1-8b,A_short_medium,lenient,0,1.3709296857301394,KV8+R128+streaming4096,8
+llama3.1-8b,A_short_medium,lenient,138,1.9193015600218744,"+2 HBM stack, KV8+R128+streaming4096",8
+llama3.1-8b,A_short_medium,strict,0,1.3578410603794668,KV4g128+R128,8
+llama3.1-8b,A_short_medium,strict,138,1.9009774845309384,"+2 HBM stack, KV4g128+R128",8
+llama3.1-8b,B_long,lenient,0,6.225269170667578,KV4g64+R128+quest16384,8
+llama3.1-8b,B_long,lenient,138,8.715376838933725,"+2 HBM stack, KV4g64+R128+quest16384",8
+llama3.1-8b,B_long,strict,0,6.225269170667578,KV4g64+R128+quest16384,8
+llama3.1-8b,B_long,strict,138,8.715376838933725,"+2 HBM stack, KV4g64+R128+quest16384",8
+llama3.1-8b,C_ultra_long,lenient,0,11.147740255676965,KV4g64+R128+quest16384,6
+llama3.1-8b,C_ultra_long,lenient,138,16.96379922388164,"+2 HBM stack, KV4g64+R128+quest16384",8
+llama3.1-8b,C_ultra_long,strict,0,1.0,baseline,1
+llama3.1-8b,C_ultra_long,strict,138,1.5426092551914892,+2 HBM stack,2
+qwen2.5-7b,A_short_medium,lenient,0,1.1849383522876296,KV8+R128+streaming4096,8
+qwen2.5-7b,A_short_medium,lenient,138,1.6589136932023647,"+2 HBM stack, KV8+R128+streaming4096",8
+qwen2.5-7b,A_short_medium,strict,0,1.0,baseline,8
+qwen2.5-7b,A_short_medium,strict,138,1.3999999999997748,+2 HBM stack,8
+qwen2.5-7b,B_long,lenient,0,3.807751367315334,KV4g64+R128+quest16384,8
+qwen2.5-7b,B_long,lenient,138,5.405641657124479,"+2 HBM stack, KV16+quest4096",8
+qwen2.5-7b,B_long,strict,0,1.0,baseline,7
+qwen2.5-7b,B_long,strict,138,1.4380173191368637,+2 HBM stack,8
+qwen2.5-7b,C_ultra_long,lenient,0,9.815644106565731,KV4g64+R128+quest16384,6
+qwen2.5-7b,C_ultra_long,lenient,138,15.807114386282027,"+2 HBM stack, KV4g64+R128+quest16384",8
+qwen2.5-7b,C_ultra_long,strict,0,1.0,baseline,1
+qwen2.5-7b,C_ultra_long,strict,138,1.6661224672567263,+2 HBM stack,2
+deepseek-v2-lite,A_short_medium,lenient,0,1.082355418362502,KV8+R128+streaming4096,8
+deepseek-v2-lite,A_short_medium,lenient,138,1.5152975857072657,"+2 HBM stack, KV8+R128+streaming4096",8
+deepseek-v2-lite,A_short_medium,strict,0,1.0,baseline,8
+deepseek-v2-lite,A_short_medium,strict,138,1.3999999999997974,+2 HBM stack,8
+deepseek-v2-lite,B_long,lenient,0,2.6749164037418938,KV16+quest4096,8
+deepseek-v2-lite,B_long,lenient,138,3.74488296523808,"+2 HBM stack, KV16+quest4096",8
+deepseek-v2-lite,B_long,strict,0,1.0,baseline,8
+deepseek-v2-lite,B_long,strict,138,1.39999999999992,+2 HBM stack,8
+deepseek-v2-lite,C_ultra_long,lenient,0,8.396479876540454,KV4g64+R128+quest16384,8
+deepseek-v2-lite,C_ultra_long,lenient,138,11.755071827154856,"+2 HBM stack, KV4g64+R128+quest16384",8
+deepseek-v2-lite,C_ultra_long,strict,0,1.0,baseline,2
+deepseek-v2-lite,C_ultra_long,strict,138,1.4560489714339706,+2 HBM stack,4
+llama3-70b,A_short_medium,lenient,0,1.1004919375422972,KV8+R128+streaming4096,8
+llama3-70b,A_short_medium,lenient,138,1.4871828826819071,"+2 HBM stack, KV8+R128+streaming4096",8
+llama3-70b,A_short_medium,strict,0,1.0,baseline,8
+llama3-70b,A_short_medium,strict,138,1.3556792787626104,+2 HBM stack,8
+llama3-70b,B_long,lenient,0,2.680627417915123,KV16+quest4096,8
+llama3-70b,B_long,lenient,138,3.6407505322064737,"+2 HBM stack, KV16+quest4096",8
+llama3-70b,B_long,strict,0,1.0,baseline,8
+llama3-70b,B_long,strict,138,1.384097955801408,+2 HBM stack,8
+llama3-70b,C_ultra_long,lenient,0,7.890141995866888,KV4g64+R128+quest16384,8
+llama3-70b,C_ultra_long,lenient,138,10.800931149253875,"+2 HBM stack, KV4g64+R128+quest16384",8
+llama3-70b,C_ultra_long,strict,0,1.0,baseline,2
+llama3-70b,C_ultra_long,strict,138,1.5466455520128493,+2 HBM stack,3

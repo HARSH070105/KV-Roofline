@@ -1,0 +1,19 @@
+context,option,config,B,speedup,area_mm2,tpot_ms,energy_mj_tok,quality
+8k,SRAM +1 GB,+1024 MB SRAM (pins weights),8,1.05,263,11.14,271.8,none needed
+8k,HBM +2 stacks,+2 HBM stack,8,1.4,138,8.32,203.7,none needed
+8k,INT8 KV,KV8+R128,8,1.22,0,9.56,207.6,INT8 measured safe
+8k,INT4 g64 KV,KV4g64+R128,8,1.35,0,8.64,188.8,INT4 borderline (+0.7 to +1.8% measured)
+8k,INT8 KV + 2 stacks,"+2 HBM stack, KV8+R128",8,1.71,138,6.83,173.1,INT8 measured safe
+8k,INT4 g64 KV + 2 stacks,"+2 HBM stack, KV4g64+R128",8,1.89,138,6.17,157.7,INT4 borderline (+0.7 to +1.8% measured)
+128k,SRAM +1 GB,+1024 MB SRAM (pins weights),3,1.02,263,32.38,2079.1,none needed
+128k,HBM +2 stacks,+2 HBM stack,4,1.48,138,29.55,1428.9,none needed
+128k,INT8 KV + Quest-16k,KV8+R128+quest16384,6,4.77,0,13.8,395.2,INT8 measured safe; Quest-16k at this context not measured
+128k,INT4 g64 KV + Quest-16k,KV4g64+R128+quest16384,8,6.23,0,14.09,306.8,INT4 borderline (+0.7 to +1.8% measured)
+128k,INT8 KV + Quest-16k + 2 stacks,"+2 HBM stack, KV8+R128+quest16384",8,7.71,138,11.38,287.2,INT8 measured safe; Quest-16k at this context not measured
+128k,INT4 g64 KV + Quest-16k + 2 stacks,"+2 HBM stack, KV4g64+R128+quest16384",8,8.72,138,10.06,256.0,INT4 borderline (+0.7 to +1.8% measured)
+512k,SRAM +1 GB,+1024 MB SRAM (pins weights),1,1.02,263,20.49,7850.6,none needed
+512k,HBM +2 stacks,+2 HBM stack,2,1.54,138,27.23,5230.6,none needed
+512k,INT8 KV + Quest-16k,KV8+R128+quest16384,3,7.87,0,8.0,879.6,INT8 measured safe; Quest-16k at this context not measured
+512k,INT4 g64 KV + Quest-16k,KV4g64+R128+quest16384,6,11.15,0,11.3,629.2,INT4 borderline (+0.7 to +1.8% measured)
+512k,INT8 KV + Quest-16k + 2 stacks,"+2 HBM stack, KV8+R128+quest16384",5,13.62,138,7.71,590.2,INT8 measured safe; Quest-16k at this context not measured
+512k,INT4 g64 KV + Quest-16k + 2 stacks,"+2 HBM stack, KV4g64+R128+quest16384",8,16.96,138,9.9,479.4,INT4 borderline (+0.7 to +1.8% measured)

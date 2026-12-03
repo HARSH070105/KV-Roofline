@@ -55,7 +55,7 @@ def main():
         if not a.model_id or not a.key:
             ap.error("--model-id and --key are required (or use --selftest)")
         dev = "cuda"
-        model = AutoModelForCausalLM.from_pretrained(a.model_id, torch_dtype=torch.bfloat16, device_map="cuda").eval()
+        model = AutoModelForCausalLM.from_pretrained(a.model_id, torch_dtype=(torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16), device_map="cuda").eval()
     vocab = model.config.vocab_size
 
     def sync():

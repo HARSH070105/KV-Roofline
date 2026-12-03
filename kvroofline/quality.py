@@ -56,20 +56,49 @@ def placeholder_delta_pct(comp: Compression, S: int) -> float:
 
 
 class QualityTable:
-    def __init__(self, df: Optional[pd.DataFrame] = None):
+    """Quality lookup.
+
+    Default (lenient) behaviour, used by the original sweeps: any row with source == "measured" for the
+    knob combination counts, at the nearest context in log2 distance; unmatched combinations fall back to
+    the placeholder heuristic (quality_measured = False) and may still pass the gate.
+
+    strict=True applies the evidence policy adopted in the final report:
+      * a row is usable only if it belongs to `model` (optional `model` column; rows with no model are
+        attributed to `default_model`, the model the table was produced for),
+      * only rows with context <= `max_context` (the model's native window) count as measured,
+      * the nearest measured context must be within `max_log2_gap` octaves of the query context,
+      * anything else is UNMEASURED and FAILS the gate (no placeholder fallback).
+    """
+
+    def __init__(self, df: Optional[pd.DataFrame] = None, *, model: Optional[str] = None,
+                 default_model: str = "llama3.1-8b", max_context: Optional[int] = None,
+                 strict: bool = False, max_log2_gap: float = 1.0, scale: float = 1.0):
         self.df = df
         self._idx = None
+        self.model, self.default_model = model, default_model
+        self.max_context, self.strict, self.max_log2_gap, self.scale = max_context, strict, max_log2_gap, scale
         if df is not None and len(df):
             d = df.copy()
             d["evict_budget"] = d["evict_budget"].fillna(0).astype(int)
             d["group"] = d["group"].fillna(0).astype(int)
             d["evict_policy"] = d["evict_policy"].fillna("none")
+            if "model" not in d.columns:
+                d["model"] = ""
+            d["model"] = d["model"].fillna("").astype(str).replace("", default_model)
+            if model is not None:
+                if strict:
+                    d = d[d["model"] == model]
+                else:   # lenient: prefer the model's own rows, else use everything (original behaviour)
+                    own = d[d["model"] == model]
+                    d = own if len(own) else d
+            if strict and max_context:
+                d = d[d["context"] <= max_context]
             self.df = d
             self._idx = {k: g for k, g in d.groupby(KEY_COLS)}
 
     @classmethod
-    def from_csv(cls, path: str) -> "QualityTable":
-        return cls(pd.read_csv(path))
+    def from_csv(cls, path: str, **kw) -> "QualityTable":
+        return cls(pd.read_csv(path), **kw)
 
     @classmethod
     def placeholder(cls) -> "QualityTable":
@@ -90,9 +119,13 @@ class QualityTable:
             if g is not None:
                 g = g[g["source"].astype(str).str.lower() == "measured"]
                 if len(g):
-                    j = (g["context"].map(lambda c: abs(math.log2(max(c, 1)) - math.log2(max(S, 1))))).idxmin()
-                    return float(g.loc[j, "delta_pct"]), True
-        return placeholder_delta_pct(comp, S), False
+                    dist = g["context"].map(lambda c: abs(math.log2(max(c, 1)) - math.log2(max(S, 1))))
+                    j = dist.idxmin()
+                    if not self.strict or dist[j] <= self.max_log2_gap:
+                        return float(g.loc[j, "delta_pct"]) * self.scale, True
+        if self.strict:
+            return math.inf, False
+        return placeholder_delta_pct(comp, S) * self.scale, False
 
     def passes(self, comp: Compression, S: int, gate_pct: float = 1.0) -> tuple[bool, float, bool]:
         d, measured = self.lookup(comp, S)

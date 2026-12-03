@@ -1,0 +1,62 @@
+{
+ "rows": 60,
+ "settings": [
+  "qwen2.5-0.5b / pg19 4k",
+  "qwen2.5-1.5b / pg19 4k",
+  "qwen2.5-1.5b / wikitext 2k",
+  "smollm2-1.7b / pg19 4k",
+  "tinyllama-1.1b / wikitext 2k"
+ ],
+ "gate_counts": {
+  "FAIL": 29,
+  "PASS": 19,
+  "UNRESOLVED": 12
+ },
+ "pass_by_setting": {
+  "qwen2.5-0.5b / pg19 4k": [
+   "INT8 g64",
+   "INT8 g128"
+  ],
+  "qwen2.5-1.5b / pg19 4k": [
+   "INT8 g64",
+   "INT8 g128"
+  ],
+  "qwen2.5-1.5b / wikitext 2k": [
+   "INT8 g32",
+   "INT8 g64",
+   "INT8 g128",
+   "Quest-1k"
+  ],
+  "smollm2-1.7b / pg19 4k": [
+   "INT8 g64",
+   "INT8 g128",
+   "Quest-1k",
+   "INT8 g64+Quest-1k"
+  ],
+  "tinyllama-1.1b / wikitext 2k": [
+   "INT8 g64",
+   "INT8 g128",
+   "INT4 g64",
+   "FP8",
+   "Quest-1k",
+   "INT8 g64+Quest-1k",
+   "INT4 g64+Quest-1k"
+  ]
+ },
+ "int4_g64": {
+  "qwen2.5-1.5b / wikitext 2k": 1.239,
+  "qwen2.5-0.5b / pg19 4k": 1.772,
+  "qwen2.5-1.5b / pg19 4k": 0.955,
+  "tinyllama-1.1b / wikitext 2k": 0.697,
+  "smollm2-1.7b / pg19 4k": 0.771
+ },
+ "int4_g64_quest4k": {},
+ "fp8": {
+  "qwen2.5-1.5b / wikitext 2k": 87.832,
+  "qwen2.5-0.5b / pg19 4k": 5.128,
+  "qwen2.5-1.5b / pg19 4k": 97.778,
+  "tinyllama-1.1b / wikitext 2k": 0.274,
+  "smollm2-1.7b / pg19 4k": 1.211
+ },
+ "vs_original": {}
+}

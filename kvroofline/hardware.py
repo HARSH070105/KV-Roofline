@@ -42,6 +42,7 @@ class Hardware:
     hbm_speed_scale: float = 1.0
     n_chips: int = 1
     notes: str = ""
+    mem_type: str = "hbm"      # "hbm" (stackable) | "gddr" (fixed board memory: the stack knob does not apply)
 
     # ---- derived ------------------------------------------------------------
     @property
@@ -101,13 +102,29 @@ PRESETS: dict[str, Hardware] = {
     "l4": Hardware(
         "L4-24GB", 121 * TB, 30.3 * TB, 1, 0.3 * TB, 24 * GB, 36.0, 2.0 * TB, 32 * GB,
         295.0, 72.0, 15.0, 7.0, 0.5, 1.5,
-        notes="L4: AD104 die, 24GB GDDR6 (300 GB/s). L2 48MB (75% pin = 36MB). 7.0 pJ/bit GDDR6.",
+        notes="L4: AD104 die, 24GB GDDR6 (300 GB/s). L2 48MB (75% pin = 36MB). 7.0 pJ/bit GDDR6.", mem_type="gddr",
     ),
     # RTX 4090 24GB: AD102 die, 24GB GDDR6X @ 1.008 TB/s
     "rtx4090": Hardware(
         "RTX4090-24GB", 165 * TB, 82.6 * TB, 1, 1.008 * TB, 24 * GB, 54.0, 5.0 * TB, 32 * GB,
         608.0, 450.0, 40.0, 7.5, 0.4, 1.2,
-        notes="RTX 4090: AD102 die, 24GB GDDR6X (1.008 TB/s). L2 72MB (75% pin = 54MB). 7.5 pJ/bit GDDR6X.",
+        notes="RTX 4090: AD102 die, 24GB GDDR6X (1.008 TB/s). L2 72MB (75% pin = 54MB). 7.5 pJ/bit GDDR6X.", mem_type="gddr",
+    ),
+    # Apple M5 (10-core GPU), 24 GB unified LPDDR5X. Bandwidth: Apple spec 153 GB/s. Compute roofs are MEASURED
+    # on this machine (scripts/measure_decode_local.py --bench: BF16 4096^3 GEMM 15.2 TFLOP/s, FP32 3.6 TFLOP/s);
+    # Apple publishes no GPU FLOP figure. SLC size / bandwidth, power and area are ASSUMED placeholders: the M5
+    # entry is used for latency validation only, not for area / energy claims.
+    "t4": Hardware(
+        "T4-16GB", 65 * TB, 8.1 * TB, 1, 0.32 * TB, 16 * GB, 3.0, 1.0 * TB, 32 * GB,
+        545.0, 70.0, 10.0, 7.0, 0.5, 1.5,
+        notes="T4 (TU104): 16GB GDDR6 (320 GB/s), 65 TFLOP/s FP16 tensor (no BF16), 8.1 TFLOP/s FP32, L2 4MB "
+              "(75% pin = 3MB). L2 bandwidth ASSUMED.", mem_type="gddr",
+    ),
+    "m5": Hardware(
+        "Apple-M5-24GB", 15.2 * TB, 3.6 * TB, 1, 0.153 * TB, 24 * GB, 8.0, 0.5 * TB, 0.0,
+        0.0, 25.0, 3.0, 4.0, 0.5, 1.5,
+        notes="Apple M5 unified memory (LPDDR5X, 153 GB/s); compute roofs measured; SLC/power/area ASSUMED.",
+        mem_type="lpddr",
     ),
 }
 

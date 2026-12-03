@@ -8,8 +8,14 @@ So a plain bigger-cache only pays off when
    (b) accesses are skewed       (sinks + recent window; theta < 1),
    (c) sequences share data      (prefix sharing across the batch; rho > 0).
 
-    h = [ rho*W * min(1, C/Ws)  +  (1-rho)*W * min(1, C_left/Wp)^theta ] / W
-        Ws = rho*W/B (stored size of the shared part), Wp = (1-rho)*W, C_left = C - min(C, Ws)
+    footprint F = W * foot_scale (stored bytes that must be pinned; > W under Quest-style selection)
+    shared part  : Fs = rho*F/B stored once, read by all B sequences  -> each pinned byte serves B reads
+    private part : Fp = (1-rho)*F; pinning a fraction x = min(1, C_left/Fp) of it serves x^theta of its reads,
+                   CAPPED at C_left: every private byte is read at most once per step, so pinned bytes can
+                   never serve more than their own size (the uncapped form x^theta*Wp > C_left for theta < 1
+                   was unphysical; fixed in v2).
+    Consequence: with dense attention (foot_scale = 1) theta has NO effect (hits = min(C, W));
+    skew only helps under sparse selection, where the hot pages are a subset of the stored cache.
 
 theta = 1 : uniform access (pessimistic).   theta ~ 0.5 : strongly skewed (sink + recent window).
 THETA IS AN ASSUMPTION until you measure it (see README section 4).
@@ -25,22 +31,23 @@ def kv_hit_rate(C: float, W: float, B: int = 1, theta: float = 1.0, rho: float =
     foot_scale: stored footprint / bytes read (>1 for Quest-style selection: the pages read change every
                 step, so what must be pinned is the whole stored cache, not just the bytes read).
     """
-    C = C / max(foot_scale, 1.0)
     if W <= 0:
         return 1.0
     if C <= 0:
         return 0.0
+    fs = max(foot_scale, 1.0)
     B = max(int(B), 1)
     rho = min(max(rho, 0.0), 1.0)
-    Ws = rho * W / B
-    Wp = (1.0 - rho) * W
+    Fs = rho * W * fs / B            # shared footprint (stored once)
+    Wp, Fp = (1.0 - rho) * W, (1.0 - rho) * W * fs
     covered = 0.0
-    used = min(C, Ws)
-    if Ws > 0:
-        covered += rho * W * (used / Ws)
+    used = min(C, Fs)
+    if Fs > 0:
+        covered += rho * W * (used / Fs)            # = B * used / fs read-bytes served
     c_left = C - used
     if Wp > 0 and c_left > 0:
-        covered += Wp * min(1.0, c_left / Wp) ** theta
+        x = min(1.0, c_left / Fp)
+        covered += min(Wp * x ** theta, c_left, Wp)  # a pinned private byte serves at most one read per step
     return min(1.0, covered / W)
 
 
