@@ -229,30 +229,12 @@
   </section>
 
   <section class="s" id="s20"><span class="badge">SLIDE 20</span>
-    <h3>What the datasheet does not tell you</h3>
-    <div class="car" aria-label="Related figures"><div class="rail" tabindex="0"><figure><img src="img/m5_decomp.webp" data-full="img/full/m5_decomp.webp" width="1000" height="369" alt="Apple M5: attention bandwidth reached vs micro-benchmark" loading="lazy" decoding="async"><figcaption>Attention bandwidth reached per model, and predicted by a short benchmark.</figcaption></figure><figure><img src="img/m5_layout.webp" data-full="img/full/m5_layout.webp" width="1000" height="623" alt="Apple M5: measured over predicted vs batch for two layouts" loading="lazy" decoding="async"><figcaption>Measured / predicted decode time vs batch, for two activation layouts.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
-    <p>Attention reaches only 36–80% of peak bandwidth, depending on head shape, and a short micro-benchmark at the model's shape predicts it. With <span class="mono">[B,1,H]</span> activations the weights are re-read for every sequence: decode is 3.7× slower at batch 8.</p>
-  </section>
-
-  <section class="s" id="s21"><span class="badge">SLIDE 21</span>
-    <h3>Sparse attention, predicted before measuring</h3>
-    <div class="grid2">
-      <figure><img src="img/m5_quest.webp" data-full="img/full/m5_quest.webp" width="990" height="710" alt="Quest speedup predicted vs measured" loading="lazy" decoding="async"></figure>
-      <div>
-        <div class="card"><div class="big" style="border:0;margin:0;padding:0">3.4×</div><div class="small">faster decode: our Quest kernels read only the top pages of the KV cache (1k-token budget).</div></div><br>
-        <div class="card"><div class="big" style="border:0;margin:0;padding:0">6.1%</div><div class="small">decode-time error, predicted out of sample on 40 points before the kernels were timed.</div></div><br>
-        <div class="card"><div class="big" style="border:0;margin:0;padding:0;color:var(--orange)">17%</div><div class="small">speedup-ratio error: gathering scattered pages costs bandwidth the model does not yet charge for.</div></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="s" id="s22"><span class="badge">SLIDE 22</span>
     <h3>What compression costs in accuracy</h3>
     <figure><img src="img/quality_v2.webp" data-full="img/full/quality_v2.webp" width="1000" height="464" alt="Measured perplexity change per KV setting and model" loading="lazy" decoding="async"><figcaption>5 models · PG-19 (4k tokens) and WikiText-2 (2k) · paired 95% intervals · dashed line: the 1% gate.</figcaption></figure>
     <div class="cards">
-      <div class="card"><div class="ctx">INT8</div><div class="big" style="border:0;padding:0;margin:4px 0">5 of 5 pass</div><div class="small">below 0.1% on every model</div></div>
-      <div class="card"><div class="ctx">INT4 g64</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--orange)">1 of 5 pass</div><div class="small">+0.7 to +1.8%: close to the gate, so check per model</div></div>
-      <div class="card"><div class="ctx">StreamingLLM</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--orange)">0 of 5</div><div class="small">dropping old tokens costs 1.5–3.5%</div></div>
+      <div class="card"><div class="ctx">✓ INT8</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--green)">5 of 5 pass</div><div class="small">below 0.1% on every model</div></div>
+      <div class="card"><div class="ctx">⚠ INT4 g64</div><div class="big" style="border:0;padding:0;margin:4px 0;color:var(--orange)">1 of 5 pass</div><div class="small">+0.7 to +1.8%: close to the gate, so check per model</div></div>
+      <div class="card"><div class="ctx">✕ StreamingLLM</div><div class="big" style="border:0;padding:0;margin:4px 0;color:#c2410c">0 of 5</div><div class="small">dropping old tokens costs +1.5 to +3.5%</div></div>
     </div>
     <p class="more">Per-tensor FP8 fails on Qwen (outlier channels). Quest-16k quality at 128k and 512k is <b>not measured</b>. Paper: Section VII.</p>
   </section>
@@ -263,7 +245,7 @@
   <span class="kick">04 · Takeaways</span>
   <h2>What to build, by context length.</h2>
 
-  <section class="s" id="s23"><span class="badge">SLIDE 23</span>
+  <section class="s" id="s21"><span class="badge">SLIDE 21</span>
     <h3>The verdict, with the reason</h3>
     <table>
       <tr><th>Context</th><th>What limits decode</th><th>Build</th><th>Result</th><th>Skip</th></tr>
@@ -274,7 +256,7 @@
     <p><b>Switch point.</b> Move from extra HBM to KV compression at about 10k tokens (batch 8); law L3 gives the exact point for any model and GPU. <b>Quality.</b> INT8 KV passed the 1% gate on all 5 models; INT4 has to be checked per model.</p>
   </section>
 
-  <section class="s" id="s24"><span class="badge">SLIDE 24</span>
+  <section class="s" id="s22"><span class="badge">SLIDE 22</span>
     <h3>Every option, at every context length</h3>
     <figure><img src="img/verdict.webp" data-full="img/full/verdict.webp" width="1000" height="333" alt="Speedup matrix: options by context length" loading="lazy" decoding="async"><figcaption>Speedup over BF16 (orange frame: highest raw speedup). SRAM rows never leave 1.0×; the compression rows are free; HBM adds on top. INT4 rows are borderline on quality; Quest-16k quality at 128k and 512k is not measured.</figcaption></figure>
     <div class="grid2">
@@ -307,6 +289,21 @@
   <details class="d"><summary>Where the speedup comes from: bytes versus batch</summary>
     <p>Total speedup is a fixed-batch term times a batch-growth term: 6.22 = 3.31 × 1.88 at 128k. Batch growth is 35% of the log-gain at 128k and 30–50% at 512k, so long-context compression gains are partly capacity gains. On a B200 (192 GB) the 128k capacity wall disappears, so the same INT4 + Quest-16k gives 5.3× from traffic alone, against 6.2× on H100.</p>
     <div class="car" aria-label="Decomposition"><div class="rail" tabindex="0"><figure><img src="img/decomposition_h100.webp" data-full="img/full/decomposition_h100.webp" width="1000" height="455" alt="Speedup decomposition, H100" loading="lazy" decoding="async"><figcaption>H100: blue is the fixed-batch traffic cut, orange the batch expansion. Three models, 128k (top) and 512k (bottom).</figcaption></figure><figure><img src="img/decomposition_b200.webp" data-full="img/full/decomposition_b200.webp" width="1000" height="458" alt="Speedup decomposition, B200" loading="lazy" decoding="async"><figcaption>The same decomposition on a B200: the split barely moves.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+  </details>
+
+  <details class="d"><summary>Apple M5: what the datasheet does not tell you, and sparse attention</summary>
+    <h4 style="margin:6px 0">Attention does not reach peak bandwidth</h4>
+    <div class="car" aria-label="Related figures"><div class="rail" tabindex="0"><figure><img src="img/m5_decomp.webp" data-full="img/full/m5_decomp.webp" width="1000" height="369" alt="Apple M5: attention bandwidth reached vs micro-benchmark" loading="lazy" decoding="async"><figcaption>Attention bandwidth reached per model, and predicted by a short benchmark.</figcaption></figure><figure><img src="img/m5_layout.webp" data-full="img/full/m5_layout.webp" width="1000" height="623" alt="Apple M5: measured over predicted vs batch for two layouts" loading="lazy" decoding="async"><figcaption>Measured / predicted decode time vs batch, for two activation layouts.</figcaption></figure></div><div class="ctl"><button type="button" class="pv" aria-label="Previous figure">‹</button><span class="dots"></span><span class="cnt"></span><button type="button" class="nx" aria-label="Next figure">›</button></div></div>
+    <p>Attention reaches only 36–80% of peak bandwidth, depending on head shape, and a short micro-benchmark at the model's shape predicts it. With <span class="mono">[B,1,H]</span> activations the weights are re-read for every sequence: decode is 3.7× slower at batch 8.</p>
+    <h4 style="margin:18px 0 6px">Sparse attention (Quest), predicted before measuring</h4>
+    <div class="grid2">
+      <figure><img src="img/m5_quest.webp" data-full="img/full/m5_quest.webp" width="990" height="710" alt="Quest speedup predicted vs measured" loading="lazy" decoding="async"></figure>
+      <div>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0">3.4×</div><div class="small">faster decode: our Quest kernels read only the top pages of the KV cache (1k-token budget).</div></div><br>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0">6.1%</div><div class="small">decode-time error, predicted out of sample on 40 points before the kernels were timed.</div></div><br>
+        <div class="card"><div class="big" style="border:0;margin:0;padding:0;color:var(--orange)">17%</div><div class="small">speedup-ratio error: gathering scattered pages costs bandwidth the model does not yet charge for.</div></div>
+      </div>
+    </div>
   </details>
 
   <details class="d"><summary>Energy per token</summary>
@@ -432,7 +429,7 @@ python analysis/headline_table.py            # the headline table</pre>
 <div class="part" id="qa">
   <span class="kick">Wrap-up</span>
   <h2>What we showed, and what is still open</h2>
-  <section class="s" id="s25"><span class="badge">SLIDE 25</span>
+  <section class="s" id="s23"><span class="badge">SLIDE 23</span>
     <div class="grid2">
       <div><h3 style="font-size:21px">What we showed</h3>
         <p><b>A checkable model of decode.</b> Two traffic groups on four roofs, with the batch limited by memory. All 12,672 designs scored in seconds.</p>
@@ -448,7 +445,7 @@ python analysis/headline_table.py            # the headline table</pre>
     <p class="strip"><b>A clear recommendation:</b> more HBM for short contexts, KV compression beyond about 10k tokens, never extra SRAM.</p>
   </section>
 
-  <section class="s" id="s26"><span class="badge">SLIDE 26</span>
+  <section class="s" id="s24"><span class="badge">SLIDE 24</span>
     <h3>Questions?</h3>
     <div class="qa">
       <details><summary>Why not FP8 KV?</summary><p>Per-tensor FP8 fails the quality gate on Qwen (+88 to +98% perplexity) because its keys have outlier channels. It would need per-channel or group scales.</p></details>
